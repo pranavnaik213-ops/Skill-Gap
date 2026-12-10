@@ -11,8 +11,15 @@ import type { SkillPathStore } from './store.js';
 
 export const DEFAULT_ADMIN_EMAIL =
   process.env.SKILLPATH_ADMIN_EMAIL?.trim().toLowerCase() || 'admin@skillpath.local';
-export const DEFAULT_ADMIN_PASSWORD =
-  process.env.SKILLPATH_ADMIN_PASSWORD || 'Admin@SkillPath2026';
+export const DEFAULT_ADMIN_PASSWORD = (() => {
+  if (process.env.SKILLPATH_ADMIN_PASSWORD) {
+    return process.env.SKILLPATH_ADMIN_PASSWORD;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('SKILLPATH_ADMIN_PASSWORD must be set in production.');
+  }
+  return 'Admin@SkillPath2026';
+})();
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_AUDIT_LOGS = 200;

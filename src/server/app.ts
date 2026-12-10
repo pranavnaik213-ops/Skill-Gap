@@ -36,7 +36,14 @@ import { searchEscoOccupations, searchEscoSkills } from './connectors/escoConnec
 import { searchGitHubRepos } from './connectors/githubConnector.js';
 import { verifyLearningResource } from './connectors/resourceVerifier.js';
 import { buildSourceRegistry } from './connectors/sourceRegistry.js';
-import { createRateLimiter, isBotSubmission, securityHeadersAndHttps } from './security.js';
+import {
+  checkAccountLock,
+  clearFailedLogins,
+  createRateLimiter,
+  isBotSubmission,
+  recordFailedLogin,
+  securityHeadersAndHttps,
+} from './security.js';
 import { JsonStore, type SkillPathStore } from './store.js';
 
 export async function verifyStoredResources(
@@ -221,10 +228,21 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
       return;
     }
 
+    const lockedForSeconds = checkAccountLock(email);
+    if (lockedForSeconds !== null) {
+      res.setHeader('Retry-After', String(lockedForSeconds));
+      res.status(429).json({
+        ok: false,
+        error: 'Too many failed login attempts. Please try again later.',
+      });
+      return;
+    }
+
     const data = await store.read();
     const user = data.users.find((u) => u.email === email);
 
     if (!user || !verifyPassword(password, user.password_hash)) {
+      recordFailedLogin(email);
       await recordAuditLog(store, {
         event_type: 'login_failed',
         actor_user_id: user?.id ?? null,
@@ -234,6 +252,8 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
       res.status(401).json({ ok: false, error: 'Invalid email or password.' });
       return;
     }
+
+    clearFailedLogins(email);
 
     if (user.status !== 'active') {
       await recordAuditLog(store, {
@@ -287,10 +307,21 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
       return;
     }
 
+    const lockedForSeconds = checkAccountLock(email);
+    if (lockedForSeconds !== null) {
+      res.setHeader('Retry-After', String(lockedForSeconds));
+      res.status(429).json({
+        ok: false,
+        error: 'Too many failed administrator login attempts. Please try again later.',
+      });
+      return;
+    }
+
     const data = await store.read();
     const user = data.users.find((u) => u.email === email);
 
     if (!user || !verifyPassword(password, user.password_hash)) {
+      recordFailedLogin(email);
       await recordAuditLog(store, {
         event_type: 'admin_login_failed',
         actor_user_id: user?.id ?? null,
@@ -300,6 +331,8 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
       res.status(401).json({ ok: false, error: 'Invalid administrator credentials.' });
       return;
     }
+
+    clearFailedLogins(email);
 
     if (user.role !== 'admin') {
       await recordAuditLog(store, {

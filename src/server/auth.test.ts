@@ -797,4 +797,33 @@ describe('Authentication & Admin Portal', () => {
       }
     }
   });
+
+  it('locks an account after 5 failed login attempts', async () => {
+    await requestApp(app, {
+      method: 'POST',
+      path: '/api/auth/register',
+      body: {
+        email: 'locktest@example.com',
+        password: 'Password123!',
+        display_name: 'Lock Test',
+      },
+    });
+
+    for (let i = 0; i < 5; i += 1) {
+      const attempt = await requestApp(app, {
+        method: 'POST',
+        path: '/api/auth/login',
+        body: { email: 'locktest@example.com', password: 'WrongPassword!' },
+      });
+      expect(attempt.status).toBe(401);
+    }
+
+    const lockedAttempt = await requestApp(app, {
+      method: 'POST',
+      path: '/api/auth/login',
+      body: { email: 'locktest@example.com', password: 'Password123!' },
+    });
+    expect(lockedAttempt.status).toBe(429);
+    expect(lockedAttempt.headers['retry-after']).toBeTruthy();
+  });
 });

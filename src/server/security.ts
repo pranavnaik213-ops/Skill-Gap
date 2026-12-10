@@ -54,8 +54,46 @@ export function createRateLimiter(options: { windowMs: number; maxRequests: numb
 
     recent.push(now);
     hits.set(key, recent);
+
+    if (hits.size > 1000) {
+      for (const [entryKey, timestamps] of hits.entries()) {
+        if (!timestamps.some((ts) => ts > cutoff)) {
+          hits.delete(entryKey);
+        }
+      }
+    }
+
     next();
   };
+}
+
+const ACCOUNT_LOCK_WINDOW_MS = 15 * 60 * 1000;
+const MAX_FAILED_ATTEMPTS = 5;
+const failedLoginAttempts = new Map<string, { count: number; lockedUntil: number }>();
+
+export function checkAccountLock(email: string): number | null {
+  const entry = failedLoginAttempts.get(email);
+  if (!entry) return null;
+  if (entry.lockedUntil > Date.now()) {
+    return Math.ceil((entry.lockedUntil - Date.now()) / 1000);
+  }
+  if (entry.lockedUntil !== 0) {
+    failedLoginAttempts.delete(email);
+  }
+  return null;
+}
+
+export function recordFailedLogin(email: string): void {
+  const curr = failedLoginAttempts.get(email) ?? { count: 0, lockedUntil: 0 };
+  const count = curr.count + 1;
+  failedLoginAttempts.set(email, {
+    count,
+    lockedUntil: count >= MAX_FAILED_ATTEMPTS ? Date.now() + ACCOUNT_LOCK_WINDOW_MS : 0,
+  });
+}
+
+export function clearFailedLogins(email: string): void {
+  failedLoginAttempts.delete(email);
 }
 
 export function isBotSubmission(body: unknown): boolean {
