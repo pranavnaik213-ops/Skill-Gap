@@ -26,6 +26,14 @@ export default async function handler(
   res: ServerResponse,
 ): Promise<void> {
   try {
+    const parsedUrl = new URL(req.url ?? '/', 'http://localhost');
+    const subPath = parsedUrl.searchParams.get('__sp_path');
+    if (subPath !== null) {
+      parsedUrl.searchParams.delete('__sp_path');
+      const qs = parsedUrl.searchParams.toString();
+      req.url = `/api/${subPath}${qs ? `?${qs}` : ''}`;
+    }
+
     if (req.body !== undefined) {
       req._body = true;
     }
