@@ -337,3 +337,57 @@ export interface AnalyticsSummary {
   top_paths: Array<{ path: string; count: number }>;
   recent_events: AnalyticsEventRecord[];
 }
+
+export type GapSkillCategory = 'technical' | 'strategic' | 'leadership';
+export type GapSkillPriority = 'critical' | 'important' | 'nice_to_have';
+
+export interface GapAnalysisSkillEntry {
+  id: string;
+  name: string;
+  category: GapSkillCategory;
+  subcategory: string;
+  source_name: string;
+  source_url: string;
+  required_level: number;
+  current_level: number | null;
+  priority: GapSkillPriority;
+  evidence: string;
+  demonstrated_how: string;
+  feedback_received: string;
+  estimated_time: string;
+  difficulty: 'Low' | 'Moderate' | 'High';
+  why_critical: string;
+  how_to_develop: string;
+  timeline_milestones: string;
+  success_indicators: string;
+  books_articles: string;
+  practice_opportunities: string;
+  projects_to_request: string;
+  people_to_learn_from: string;
+  stretch_assignments: string;
+}
+
+export interface RoleGapAnalysis {
+  id: string;
+  user_id: string;
+  target_role_title: string;
+  target_role_level: string;
+  source_name: string;
+  source_url: string;
+  isco_group?: string;
+  role_description: string;
+  key_responsibilities: string;
+  experience_expectations: string;
+  career_path: string;
+  skills: GapAnalysisSkillEntry[];
+  quick_win_actions: Array<{ id: string; text: string; done: boolean }>;
+  support_needed: {
+    training_budget: string;
+    stretch_assignments: string;
+    mentorship_coaching: string;
+    time_allocation: string;
+    tools_access: string;
+  };
+  created_at: string;
+  updated_at: string;
+}

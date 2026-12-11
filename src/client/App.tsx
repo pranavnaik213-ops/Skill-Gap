@@ -6,6 +6,7 @@ import { CookieBanner } from './components/CookieBanner.tsx';
 import { NotFoundPage } from './components/NotFoundPage.tsx';
 import { PrivacyPolicyPage } from './components/PrivacyPolicyPage.tsx';
 import { SkillGapAnalyzer } from './components/SkillGapAnalyzer.tsx';
+import { StructuredGapAnalysis } from './components/StructuredGapAnalysis.tsx';
 import { TermsPage } from './components/TermsPage.tsx';
 import { trackAnalyticsEvent } from './utils/analytics.ts';
 import { apiFetch } from './utils/api.ts';
@@ -20,6 +21,10 @@ const ROUTE_META: Record<string, { title: string; description: string }> = {
   '/skill-gap': {
     title: 'Skill Gap Analyser — SkillPath',
     description: 'Match real learning programs to your skill gaps and track weekly progress.',
+  },
+  '/gap-analysis': {
+    title: 'Role Skills Gap Analysis — SkillPath',
+    description: 'Compare your real current skills to a verified target role across 8 structured sections.',
   },
   '/login': {
     title: 'Sign In — SkillPath',
@@ -171,7 +176,8 @@ export function App() {
 
   const isKnownRoute = Boolean(ROUTE_META[currentPath]);
   const isLegalPage = currentPath === '/privacy' || currentPath === '/terms';
-  const isPublicLearningPage = currentPath === '/' || currentPath === '/skill-gap';
+  const isPublicLearningPage =
+    currentPath === '/' || currentPath === '/skill-gap' || currentPath === '/gap-analysis';
   const isAuthPage = currentPath === '/login' && !authUser && !guestMode;
 
   return (
@@ -268,10 +274,17 @@ export function App() {
             <nav className="nav-tabs" aria-label="Primary navigation">
               <button
                 type="button"
-                className={`nav-tab ${currentPath !== '/admin' ? 'active' : ''}`}
+                className={`nav-tab ${currentPath !== '/admin' && currentPath !== '/gap-analysis' ? 'active' : ''}`}
                 onClick={() => navigate('/skill-gap')}
               >
                 Skill Gap &amp; Programs
+              </button>
+              <button
+                type="button"
+                className={`nav-tab ${currentPath === '/gap-analysis' ? 'active' : ''}`}
+                onClick={() => navigate('/gap-analysis')}
+              >
+                Role Gap Analysis
               </button>
               {authUser?.role === 'admin' && (
                 <button
@@ -296,6 +309,15 @@ export function App() {
               ) : (
                 <div className="card"><p className="error-text">Administrator access is required.</p></div>
               )
+            ) : currentPath === '/gap-analysis' ? (
+              <StructuredGapAnalysis
+                token={authUser ? authToken : null}
+                onRequestAuth={() => {
+                  setAuthModalMode('register');
+                  setAuthReturnPath('/gap-analysis');
+                  navigate('/login');
+                }}
+              />
             ) : (
               <SkillGapAnalyzer
                 token={authUser ? authToken : null}

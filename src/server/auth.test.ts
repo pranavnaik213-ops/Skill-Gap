@@ -839,4 +839,54 @@ describe('Authentication & Admin Portal', () => {
     expect(res.json.status).toBe('ok');
     expect(res.json.database).toEqual({ backend: 'json', connected: true });
   });
+
+  it('persists and isolates structured 8-section role gap analyses per user', async () => {
+    const userA = await requestApp<{ token: string }>(app, {
+      method: 'POST',
+      path: '/api/auth/register',
+      body: { email: 'uxa@example.com', password: 'Password123!', display_name: 'UX A' },
+    });
+    const userB = await requestApp<{ token: string }>(app, {
+      method: 'POST',
+      path: '/api/auth/register',
+      body: { email: 'uxb@example.com', password: 'Password123!', display_name: 'UX B' },
+    });
+
+    const created = await requestApp<{ ok: boolean; analysis: { id: string; target_role_title: string } }>(app, {
+      method: 'POST',
+      path: '/api/gap-analyses',
+      headers: { Authorization: `Bearer ${userA.json.token}` },
+      body: {
+        target_role_title: 'Senior UX Designer',
+        target_role_level: 'Senior',
+        skills: [
+          {
+            name: 'Usability Testing',
+            category: 'technical',
+            subcategory: 'Prototyping and testing',
+            required_level: 3,
+            current_level: 2,
+            priority: 'critical',
+          },
+        ],
+      },
+    });
+    expect(created.status).toBe(201);
+    expect(created.json.analysis.target_role_title).toBe('Senior UX Designer');
+
+    const listB = await requestApp<{ analyses: unknown[] }>(app, {
+      method: 'GET',
+      path: '/api/gap-analyses',
+      headers: { Authorization: `Bearer ${userB.json.token}` },
+    });
+    expect(listB.status).toBe(200);
+    expect(listB.json.analyses).toHaveLength(0);
+
+    const deleteByB = await requestApp(app, {
+      method: 'DELETE',
+      path: `/api/gap-analyses/${created.json.analysis.id}`,
+      headers: { Authorization: `Bearer ${userB.json.token}` },
+    });
+    expect(deleteByB.status).toBe(404);
+  });
 });

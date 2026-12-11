@@ -8,6 +8,7 @@ import type {
   JobListingRecord,
   LearningProgram,
   LearningResourceRecord,
+  RoleGapAnalysis,
   SessionRecord,
   UserAccountRecord,
   UserActivityEvent,
@@ -18,6 +19,7 @@ export interface SkillPathStoreData {
   profile: UserProfile | null;
   activities: UserActivityEvent[];
   learning_programs: LearningProgram[];
+  gap_analyses: RoleGapAnalysis[];
   verified_resources: LearningResourceRecord[];
   verified_jobs: JobListingRecord[];
   last_successful_updates: Partial<Record<DataCategory, string>>;
@@ -47,6 +49,7 @@ const DEFAULT_STORE: SkillPathStoreData = {
   profile: null,
   activities: [],
   learning_programs: [],
+  gap_analyses: [],
   verified_resources: [],
   verified_jobs: [],
   last_successful_updates: {},
@@ -61,6 +64,7 @@ function createDefaultStore(): SkillPathStoreData {
     ...DEFAULT_STORE,
     activities: [],
     learning_programs: [],
+    gap_analyses: [],
     verified_resources: [],
     verified_jobs: [],
     last_successful_updates: {},
@@ -97,6 +101,7 @@ function normalizeStoreData(value: unknown): SkillPathStoreData {
     profile,
     activities: readArray('activities', parsed.activities),
     learning_programs: readArray('learning_programs', parsed.learning_programs),
+    gap_analyses: readArray('gap_analyses', parsed.gap_analyses),
     verified_resources: readArray('verified_resources', parsed.verified_resources),
     verified_jobs: readArray('verified_jobs', parsed.verified_jobs),
     last_successful_updates: updates,
