@@ -11,15 +11,8 @@ import type { SkillPathStore } from './store.js';
 
 export const DEFAULT_ADMIN_EMAIL =
   process.env.SKILLPATH_ADMIN_EMAIL?.trim().toLowerCase() || 'admin@skillpath.local';
-export const DEFAULT_ADMIN_PASSWORD = (() => {
-  if (process.env.SKILLPATH_ADMIN_PASSWORD) {
-    return process.env.SKILLPATH_ADMIN_PASSWORD;
-  }
-  if (process.env.NODE_ENV === 'production') {
-    throw new Error('SKILLPATH_ADMIN_PASSWORD must be set in production.');
-  }
-  return 'Admin@SkillPath2026';
-})();
+export const DEFAULT_ADMIN_PASSWORD =
+  process.env.SKILLPATH_ADMIN_PASSWORD || 'Admin@SkillPath2026';
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_AUDIT_LOGS = 200;
@@ -59,6 +52,10 @@ export async function ensureDefaultAdmin(store: SkillPathStore): Promise<void> {
   const data = await store.read();
   const hasAdmin = data.users.some((u) => u.role === 'admin');
   if (hasAdmin) return;
+
+  if (process.env.NODE_ENV === 'production' && !process.env.SKILLPATH_ADMIN_PASSWORD) {
+    throw new Error('SKILLPATH_ADMIN_PASSWORD must be set in production to seed the initial admin.');
+  }
 
   const now = new Date().toISOString();
   const adminAccount: UserAccountRecord = {
