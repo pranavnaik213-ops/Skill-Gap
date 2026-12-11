@@ -4,3 +4,5 @@ dist/
 .env.*
 !.env.example
 data/skillpath-store.json
+.vercel
+.env*
