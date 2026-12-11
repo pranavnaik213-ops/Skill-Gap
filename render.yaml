@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: skillpath
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: FORCE_HTTPS
+        value: "true"
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DATABASE
+        value: skillpath
+      - key: SKILLPATH_ADMIN_EMAIL
+        sync: false
+      - key: SKILLPATH_ADMIN_PASSWORD
+        sync: false

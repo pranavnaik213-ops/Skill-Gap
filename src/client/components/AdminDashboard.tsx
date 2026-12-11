@@ -7,6 +7,7 @@ import type {
   UserRole,
   UserStatus,
 } from '../../shared/types.ts';
+import { apiFetch } from '../utils/api.ts';
 
 interface AdminDashboardProps {
   token: string;
@@ -37,9 +38,9 @@ export function AdminDashboard({
     try {
       const headers = { Authorization: `Bearer ${token}` };
       const [overviewRes, usersRes, analyticsRes] = await Promise.all([
-        fetch('/api/admin/overview', { headers }),
-        fetch('/api/admin/users', { headers }),
-        fetch('/api/admin/analytics', { headers }),
+        apiFetch('/api/admin/overview', { headers }),
+        apiFetch('/api/admin/users', { headers }),
+        apiFetch('/api/admin/analytics', { headers }),
       ]);
 
       if (!overviewRes.ok || !usersRes.ok) {
@@ -74,7 +75,7 @@ export function AdminDashboard({
     setError(null);
     setNotice(null);
     try {
-      const res = await fetch(`/api/admin/users/${userId}/role`, {
+      const res = await apiFetch(`/api/admin/users/${userId}/role`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -101,7 +102,7 @@ export function AdminDashboard({
     setError(null);
     setNotice(null);
     try {
-      const res = await fetch(`/api/admin/users/${userId}/status`, {
+      const res = await apiFetch(`/api/admin/users/${userId}/status`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -128,7 +129,7 @@ export function AdminDashboard({
     setError(null);
     setNotice(null);
     try {
-      const res = await fetch(`/api/admin/resources/${resourceId}`, {
+      const res = await apiFetch(`/api/admin/resources/${resourceId}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -152,7 +153,7 @@ export function AdminDashboard({
     setError(null);
     setNotice(null);
     try {
-      const res = await fetch('/api/admin/pipeline/run', {
+      const res = await apiFetch('/api/admin/pipeline/run', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
       });

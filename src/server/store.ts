@@ -31,6 +31,7 @@ export interface SkillPathStore {
   read(): Promise<SkillPathStoreData>;
   write(data: SkillPathStoreData): Promise<void>;
   update(updater: (current: SkillPathStoreData) => SkillPathStoreData): Promise<SkillPathStoreData>;
+  healthCheck?(): Promise<{ backend: 'mongodb' | 'json'; connected: boolean }>;
 }
 
 interface MongoStateDocument extends Document {
@@ -157,6 +158,10 @@ export class JsonStore implements SkillPathStore {
     await this.write(next);
     return next;
   }
+
+  async healthCheck(): Promise<{ backend: 'mongodb' | 'json'; connected: boolean }> {
+    return { backend: 'json', connected: true };
+  }
 }
 
 export class MongoStore implements SkillPathStore {
@@ -195,6 +200,16 @@ export class MongoStore implements SkillPathStore {
   async close(): Promise<void> {
     this.collection = undefined;
     await this.client.close();
+  }
+
+  async healthCheck(): Promise<{ backend: 'mongodb' | 'json'; connected: boolean }> {
+    try {
+      await this.getCollection();
+      await this.client.db(this.databaseName).command({ ping: 1 });
+      return { backend: 'mongodb', connected: true };
+    } catch {
+      return { backend: 'mongodb', connected: false };
+    }
   }
 
   async read(): Promise<SkillPathStoreData> {

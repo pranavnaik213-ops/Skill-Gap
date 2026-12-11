@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import cors from 'cors';
 import express from 'express';
 import { calculateDashboardMetrics } from '../pipeline/dashboardCalculator.js';
@@ -98,7 +100,17 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
   const app = express();
   app.set('trust proxy', 1);
   app.use(securityHeadersAndHttps);
-  app.use(cors());
+  const allowedOrigins = (process.env.CORS_ORIGIN ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  app.use(
+    cors(
+      allowedOrigins.length > 0
+        ? { origin: allowedOrigins, credentials: false }
+        : undefined,
+    ),
+  );
   app.use(express.json());
 
   const authRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, maxRequests: 30 });
@@ -136,8 +148,15 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
     };
   }
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  app.get('/api/health', async (_req, res) => {
+    const database = store.healthCheck
+      ? await store.healthCheck()
+      : { backend: 'unknown', connected: true };
+    res.status(database.connected ? 200 : 503).json({
+      status: database.connected ? 'ok' : 'degraded',
+      database,
+      timestamp: new Date().toISOString(),
+    });
   });
 
   // --- Authentication Routes ---
@@ -1507,6 +1526,16 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
 
     res.json({ ok: true, summary });
   });
+
+  // Serve built React frontend in single-service deployments (e.g., Render/Railway/Docker)
+  const clientDistDir = path.resolve(process.cwd(), 'dist', 'client');
+  const clientIndexHtml = path.join(clientDistDir, 'index.html');
+  if (fs.existsSync(clientIndexHtml)) {
+    app.use(express.static(clientDistDir, { dotfiles: 'deny' }));
+    app.get(/^\/(?!api(?:\/|$)).*/, (_req, res) => {
+      res.sendFile(clientIndexHtml);
+    });
+  }
 
   return app;
 }

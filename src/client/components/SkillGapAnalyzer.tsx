@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { LearningProgram, LearningProgramSkill } from '../../shared/types.ts';
+import { apiFetch } from '../utils/api.ts';
 import {
   CATALOG_CHECKED_AT,
   CURATED_LEARNING_PROGRAMS,
@@ -191,7 +192,7 @@ export function SkillGapAnalyzer({
     setProgramsLoaded(false);
     setError(null);
     try {
-      const response = await fetch('/api/learning-programs', {
+      const response = await apiFetch('/api/learning-programs', {
         headers: { Authorization: `Bearer ${token}` },
       });
       const data = (await response.json()) as { programs?: LearningProgram[]; error?: string };
@@ -244,7 +245,7 @@ export function SkillGapAnalyzer({
     setNotice(null);
     setSaving(true);
     try {
-      const response = await fetch('/api/learning-programs', {
+      const response = await apiFetch('/api/learning-programs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
@@ -361,7 +362,7 @@ export function SkillGapAnalyzer({
     setNotice(null);
     setSaving(true);
     try {
-      const response = await fetch(`/api/learning-programs/${program.id}/assessments`, {
+      const response = await apiFetch(`/api/learning-programs/${program.id}/assessments`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
@@ -409,7 +410,7 @@ export function SkillGapAnalyzer({
     setNotice(null);
     setSaving(true);
     try {
-      const response = await fetch(`/api/learning-programs/${program.id}/weeks/${weekNumber}/progress`, {
+      const response = await apiFetch(`/api/learning-programs/${program.id}/weeks/${weekNumber}/progress`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
@@ -456,7 +457,7 @@ export function SkillGapAnalyzer({
     setNotice(null);
     setSaving(true);
     try {
-      const response = await fetch(`/api/learning-programs/${program.id}/schedule`, {
+      const response = await apiFetch(`/api/learning-programs/${program.id}/schedule`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
@@ -484,7 +485,7 @@ export function SkillGapAnalyzer({
     setNotice(null);
     setSaving(true);
     try {
-      const response = await fetch(`/api/learning-programs/${program.id}/schedule`, {
+      const response = await apiFetch(`/api/learning-programs/${program.id}/schedule`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ target_completion_date: null, hours_per_week: null }),
@@ -515,7 +516,7 @@ export function SkillGapAnalyzer({
     setNotice(null);
     setSaving(true);
     try {
-      const response = await fetch(`/api/learning-programs/${program.id}/objectives`, {
+      const response = await apiFetch(`/api/learning-programs/${program.id}/objectives`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({

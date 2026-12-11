@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { AuthUser } from '../../shared/types.ts';
 import { trackAnalyticsEvent } from '../utils/analytics.ts';
+import { apiFetch } from '../utils/api.ts';
 
 export type AuthMode = 'login' | 'register' | 'admin';
 
@@ -91,7 +92,7 @@ export function AuthPage({
               website: honeypotWebsite,
             };
 
-      const res = await fetch(endpoint, {
+      const res = await apiFetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),

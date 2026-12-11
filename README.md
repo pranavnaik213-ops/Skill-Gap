@@ -1,86 +1,85 @@
-# SkillPath
+# SkillPath — Full-Stack Skill Gap & Career Intelligence Platform
 
-SkillPath is a full-stack TypeScript web application for tracking personal learning progress, exploring verified occupations and skills, validating live learning resources, and managing platform governance through an Administrator Console. It is built around a **Strict Data Integrity Policy** — no fabricated metrics, synthetic job listings, or estimated salary ranges.
+SkillPath is a **React.js + Node.js (Express) + MongoDB** full-stack web application built around a **Strict Data Integrity Policy** — all learning progress, skill-gap plans, and external career/resource records are backed by verified sources and real user-recorded data rather than fabricated metrics.
 
-## Features
+---
 
-- **Member Authentication & Private Workspaces**
-  - Salted `scrypt` password hashing with constant-time verification and bearer-token sessions.
-  - Per-user dashboard metrics, skill-gap learning programs, weekly progress tracking, and activity logs.
-  - Optional read-only guest mode for exploring public data.
-- **Administrator Console (`/admin`)**
-  - Role-based access control (`user` / `admin`) with a dedicated `/api/auth/admin/login` endpoint.
-  - User and role management, verified resource moderation, integrity pipeline execution, security audit logs, and opt-in first-party analytics.
-- **Verified External Connectors**
-  - **ESCO API:** Search official occupations and skills with source provenance metadata.
-  - **GitHub REST API:** Search open-source repositories with license and activity metadata.
-  - **Live Resource Verifier:** Checks live HTTP reachability and rejects placeholder or local URLs.
-  - **Honest Unavailable States:** Surfaces explicit unavailable notices when authorized job or statistical feeds are not configured.
-- **Security, Privacy & SEO**
-  - HTTPS enforcement (`FORCE_HTTPS` / production), security headers (`HSTS`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`), IP rate limiting, per-account login lockout, and honeypot bot protection.
-  - Cookie consent banner, Privacy Policy (`/privacy`), Terms & Conditions (`/terms`), custom 404 page, `sitemap.xml`, `robots.txt`, and Open Graph metadata.
+## 1. Project Planning & Problem Identification
 
-## Tech Stack
+- **Problem:** Learners and career switchers often rely on generic roadmaps with unverified links and inflated progress dashboards that do not reflect real skill mastery or verified study evidence.
+- **Solution:** SkillPath pairs a **Skill Gap Learning Studio** with live external verification (ESCO occupations/skills, GitHub repositories, HTTP resource checks) and a private, per-user learning-program tracker persisted in MongoDB.
+- **Target Users:**
+  - **Learners & Job Seekers:** Identify skill gaps, build weekly learning programs, log study sessions & evidence, and track sequential weekly assessments.
+  - **Administrators:** Govern user accounts and roles, moderate verified learning resources, run the data integrity pipeline, and review security audit logs.
+- **Core Workflow:**
+  1. Sign up or sign in (`/login`), or explore public data as a guest.
+  2. Select a curated or custom skill-gap program (`SkillGapAnalyzer`), set starting/target levels (`0–4`), and configure a weekly study schedule.
+  3. Log weekly focus items, study sessions, evidence URLs, and sequential weekly assessments persisted to MongoDB.
+  4. Administrators manage users, roles, resource verification, and opt-in analytics in `/admin`.
 
-- **Frontend:** React 19, TypeScript, Vite
-- **Backend:** Express 5, Node.js, MongoDB (`MongoStore`)
-- **Testing:** Vitest
+---
 
-## Getting Started
+## 2. Technology Stack
 
-### 1. Install Dependencies
+- **Frontend:** React 19, TypeScript, Vite (`src/client/`)
+- **Backend:** Node.js, Express 5, TypeScript (`src/server/`)
+- **Database:** MongoDB (`MongoStore` in `src/server/store.ts` with optimistic revision concurrency)
+- **Testing:** Vitest (`npm test`)
+
+---
+
+## 3. MongoDB Collection & Document Structure
+
+`MongoStore` persists application state in MongoDB collection `application_state` (document `_id: "skillpath-state"`) with optimistic `revision` concurrency control:
+
+- `users`: `UserAccountRecord[]` (salted `scrypt` password hashes, role, status, target occupation)
+- `sessions`: `SessionRecord[]` (bearer tokens with 7-day expiry)
+- `learning_programs`: `LearningProgram[]` (per-user `user_id`, skills, weekly plans, schedules, progress, sequential assessments)
+- `activities`: `UserActivityEvent[]` (per-user verified study/assessment events)
+- `verified_resources`: `LearningResourceRecord[]` (HTTP-verified learning URLs with provenance)
+- `audit_logs`: `AuditLogEntry[]` (authentication and admin governance events)
+- `analytics_events`: `AnalyticsEventRecord[]` (opt-in first-party page views and CTA clicks)
+
+---
+
+## 4. Running Locally
+
+### Prerequisites
+- Node.js 20+
+- MongoDB running locally (`mongodb://localhost:27017/`) or a MongoDB Atlas connection string
+
+### Setup & Commands
 
 ```bash
 npm install
+cp .env.example .env   # Configure MONGODB_URI, SKILLPATH_ADMIN_EMAIL, SKILLPATH_ADMIN_PASSWORD
+npm run dev            # Runs Vite frontend (5173) + Express API (3001)
 ```
 
-### 2. Configure Environment Variables
-
-Set required configuration via environment variables (do not commit `.env` files or secrets):
-
-- `PORT` — API server port (optional, defaults to `3001`)
-- `MONGODB_URI` — MongoDB connection string for your database instance
-- `MONGODB_DATABASE` — MongoDB database name
-- `SKILLPATH_ADMIN_EMAIL` — Initial administrator email address
-- `SKILLPATH_ADMIN_PASSWORD` — Initial administrator password (required in production)
-- `FORCE_HTTPS` — Set to `true` to enforce HTTPS redirects behind a reverse proxy
-
-### 3. Run in Development
+### Verification
 
 ```bash
-npm run dev
+npm run typecheck      # Strict TypeScript checks for client & server
+npm test               # Functional, validation, connector, auth, and E2E API tests
+npm run build          # Builds dist/client and dist/server
 ```
 
-- **Frontend:** `http://localhost:5173/`
-- **Backend API:** `http://localhost:3001`
+---
 
-### 4. Typecheck, Test & Build
+## 5. Live Deployment Guide
 
-```bash
-npm run typecheck
-npm test
-npm run build
-```
+### Option A: Single-Service Deployment (Render / Railway) + MongoDB Atlas
+The Express server automatically serves the built React app (`dist/client`) with SPA fallback when `npm run build` has been executed, and exposes `/api/health` (which verifies live MongoDB connectivity via `ping`).
 
-Start the compiled production server:
+1. Provision a **MongoDB Atlas** cluster and copy its connection string (`MONGODB_URI`).
+2. Deploy to **Render** using the included `render.yaml` (or any Node.js host):
+   - **Build Command:** `npm ci && npm run build`
+   - **Start Command:** `npm start`
+   - **Health Check Path:** `/api/health`
+   - **Environment Variables:** `NODE_ENV=production`, `FORCE_HTTPS=true`, `MONGODB_URI`, `MONGODB_DATABASE`, `SKILLPATH_ADMIN_EMAIL`, `SKILLPATH_ADMIN_PASSWORD`
 
-```bash
-npm start
-```
-
-## Project Structure
-
-```text
-├── public/                 # Static assets (favicon, social preview, sitemap.xml, robots.txt)
-├── src/
-│   ├── client/             # React UI, routing, auth, admin console, legal & 404 pages
-│   ├── pipeline/           # Validation, provenance checks, and dashboard calculations
-│   ├── server/             # Express API, auth, rate limiting/HTTPS security, store, connectors
-│   └── shared/             # Shared TypeScript types
-├── index.html
-├── package.json
-├── tsconfig.json
-├── tsconfig.server.json
-├── vite.config.ts
-└── vitest.config.ts
-```
+### Option B: Split Hosting (Vercel Frontend + Render Backend + MongoDB Atlas)
+1. Deploy the backend to Render/Railway (`npm start`).
+2. Deploy the frontend to **Vercel** using `vercel.json`:
+   - Set `VITE_API_BASE_URL` to your deployed backend URL (e.g., `https://your-api.onrender.com`).
+   - Set `CORS_ORIGIN` on the backend to your Vercel frontend URL.

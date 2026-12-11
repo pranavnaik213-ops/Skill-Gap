@@ -8,6 +8,7 @@ import { PrivacyPolicyPage } from './components/PrivacyPolicyPage.tsx';
 import { SkillGapAnalyzer } from './components/SkillGapAnalyzer.tsx';
 import { TermsPage } from './components/TermsPage.tsx';
 import { trackAnalyticsEvent } from './utils/analytics.ts';
+import { apiFetch } from './utils/api.ts';
 
 const AUTH_STORAGE_KEY = 'skillpath_auth_token';
 
@@ -87,7 +88,7 @@ export function App() {
 
   const loadVerifiedResources = useCallback(async () => {
     try {
-      const response = await fetch('/api/resources');
+      const response = await apiFetch('/api/resources');
       if (!response.ok) throw new Error(`Resource service returned HTTP ${response.status}`);
       const data = (await response.json()) as {
         resources: LearningResourceRecord[];
@@ -109,7 +110,7 @@ export function App() {
       }
       setAuthChecking(true);
       try {
-        const response = await fetch('/api/auth/me', {
+        const response = await apiFetch('/api/auth/me', {
           headers: { Authorization: `Bearer ${authToken}` },
         });
         if (response.ok) {
@@ -146,7 +147,7 @@ export function App() {
   async function handleLogout() {
     if (authToken) {
       try {
-        await fetch('/api/auth/logout', {
+        await apiFetch('/api/auth/logout', {
           method: 'POST',
           headers: { Authorization: `Bearer ${authToken}` },
         });

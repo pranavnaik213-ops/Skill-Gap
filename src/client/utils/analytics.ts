@@ -1,4 +1,5 @@
 import type { AnalyticsEventRecord } from '../../shared/types.ts';
+import { apiFetch } from './api.ts';
 
 export const COOKIE_CONSENT_KEY = 'skillpath_cookie_consent';
 export type CookieConsentChoice = 'all' | 'essential';
@@ -27,7 +28,7 @@ export async function trackAnalyticsEvent(
 ): Promise<void> {
   if (getCookieConsent() !== 'all') return;
   try {
-    await fetch('/api/analytics/event', {
+    await apiFetch('/api/analytics/event', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ event_name: eventName, path, label }),

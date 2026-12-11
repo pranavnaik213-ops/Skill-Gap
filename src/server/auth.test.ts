@@ -826,4 +826,17 @@ describe('Authentication & Admin Portal', () => {
     expect(lockedAttempt.status).toBe(429);
     expect(lockedAttempt.headers['retry-after']).toBeTruthy();
   });
+
+  it('reports live store health on GET /api/health', async () => {
+    const res = await requestApp<{
+      status: string;
+      database: { backend: string; connected: boolean };
+    }>(app, {
+      method: 'GET',
+      path: '/api/health',
+    });
+    expect(res.status).toBe(200);
+    expect(res.json.status).toBe('ok');
+    expect(res.json.database).toEqual({ backend: 'json', connected: true });
+  });
 });
