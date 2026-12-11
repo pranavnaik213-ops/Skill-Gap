@@ -84,12 +84,12 @@ export function AuthPage({
               email: email.trim(),
               password,
               display_name: displayName.trim(),
-              website: honeypotWebsite,
+              sp_hp_field: honeypotWebsite,
             }
           : {
               email: email.trim(),
               password,
-              website: honeypotWebsite,
+              sp_hp_field: honeypotWebsite,
             };
 
       const res = await apiFetch(endpoint, {
@@ -98,21 +98,32 @@ export function AuthPage({
         body: JSON.stringify(payload),
       });
 
-      const data = (await res.json()) as {
+      const rawText = await res.text();
+      let data: {
         ok?: boolean;
         token?: string;
         user?: AuthUser;
         error?: string;
-      };
+      } = {};
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText) as typeof data;
+        } catch {
+          setError(
+            `Authentication server returned an unexpected response (HTTP ${res.status}). Check that the backend API is running.`,
+          );
+          return;
+        }
+      }
 
       if (!res.ok || !data.ok || !data.token || !data.user) {
-        setError(data.error ?? 'Authentication failed. Please check your credentials.');
+        setError(data.error ?? `Authentication failed (HTTP ${res.status}). Please check your credentials.`);
         return;
       }
 
       onAuthenticated(data.token, data.user);
     } catch {
-      setError('Unable to reach authentication server. Please try again.');
+      setError('Unable to reach authentication server. Ensure the backend API is running and reachable.');
     } finally {
       setLoading(false);
     }
@@ -212,15 +223,17 @@ export function AuthPage({
         )}
 
         <form onSubmit={handleSubmit} className="auth-form" noValidate>
-          {/* Honeypot field for spam/bot protection */}
+          {/* Honeypot field for spam/bot protection (non-autofillable name) */}
           <div className="honeypot-field" aria-hidden="true">
-            <label htmlFor="auth-website">Website</label>
+            <label htmlFor="auth-sp-hp">Leave this field empty</label>
             <input
-              id="auth-website"
+              id="auth-sp-hp"
               type="text"
-              name="website"
+              name="sp_hp_field"
               tabIndex={-1}
-              autoComplete="off"
+              autoComplete="nope"
+              data-lpignore="true"
+              data-1p-ignore="true"
               value={honeypotWebsite}
               onChange={(e) => setHoneypotWebsite(e.target.value)}
             />

@@ -99,6 +99,9 @@ export function clearFailedLogins(email: string): void {
 export function isBotSubmission(body: unknown): boolean {
   if (!body || typeof body !== 'object') return false;
   const record = body as Record<string, unknown>;
+  if (typeof record.sp_hp_field === 'string' && record.sp_hp_field.trim().length > 0) {
+    return true;
+  }
   if (typeof record.website === 'string' && record.website.trim().length > 0) {
     return true;
   }

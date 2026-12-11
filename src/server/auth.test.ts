@@ -889,4 +889,48 @@ describe('Authentication & Admin Portal', () => {
     });
     expect(deleteByB.status).toBe(404);
   });
+
+  it('grades weekly test scores with a 70% passing threshold', async () => {
+    const user = await requestApp<{ token: string }>(app, {
+      method: 'POST',
+      path: '/api/auth/register',
+      body: { email: 'quiz@example.com', password: 'Password123!', display_name: 'Quiz User' },
+    });
+    const headers = { Authorization: `Bearer ${user.json.token}` };
+    const created = await requestApp<{ program: { id: string } }>(app, {
+      method: 'POST',
+      path: '/api/learning-programs',
+      headers,
+      body: {
+        title: 'Quiz Program',
+        target_role: 'Developer',
+        duration_weeks: 2,
+        skills: [{ name: 'HTML', starting_level: 1, target_level: 3 }],
+      },
+    });
+
+    const failedAttempt = await requestApp<{
+      program: { week_progress: Array<{ test_score_percent?: number; test_passed?: boolean }> };
+    }>(app, {
+      method: 'POST',
+      path: `/api/learning-programs/${created.json.program.id}/weeks/1/progress`,
+      headers,
+      body: { completed_focus: [], test_score_percent: 60 },
+    });
+    expect(failedAttempt.status).toBe(201);
+    expect(failedAttempt.json.program.week_progress[0]?.test_score_percent).toBe(60);
+    expect(failedAttempt.json.program.week_progress[0]?.test_passed).toBe(false);
+
+    const passedAttempt = await requestApp<{
+      program: { week_progress: Array<{ test_score_percent?: number; test_passed?: boolean }> };
+    }>(app, {
+      method: 'POST',
+      path: `/api/learning-programs/${created.json.program.id}/weeks/1/progress`,
+      headers,
+      body: { completed_focus: [], test_score_percent: 80 },
+    });
+    expect(passedAttempt.status).toBe(201);
+    expect(passedAttempt.json.program.week_progress[0]?.test_score_percent).toBe(80);
+    expect(passedAttempt.json.program.week_progress[0]?.test_passed).toBe(true);
+  });
 });

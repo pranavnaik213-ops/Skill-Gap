@@ -155,6 +155,7 @@ export interface SkillWeeklyAssessment {
   week_number: number;
   ratings: Array<{ skill_id: string; level: number }>;
   reflection: string;
+  test_score_percent?: number;
   assessed_at: string;
 }
 
@@ -163,6 +164,9 @@ export interface LearningProgramWeek {
   title: string;
   focus: string[];
   resource_url: string;
+  video_url?: string;
+  notes_url?: string;
+  study_notes?: string[];
 }
 
 export interface LearningProgramStudySession {
@@ -184,6 +188,8 @@ export interface LearningProgramWeekProgress {
   completed_focus: string[];
   study_sessions: LearningProgramStudySession[];
   evidence?: LearningProgramEvidence[];
+  test_score_percent?: number;
+  test_passed?: boolean;
   updated_at: string;
 }
 

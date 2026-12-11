@@ -7,6 +7,7 @@ import {
   type LearningProgramCategory,
   type CuratedLearningProgram,
 } from '../data/learningPrograms.ts';
+import { buildWeeklyStudyGuide, type WeeklyQuizQuestion } from '../data/weeklyGuideMaterials.ts';
 
 interface SkillGapAnalyzerProps {
   token: string | null;
@@ -180,6 +181,25 @@ export function SkillGapAnalyzer({
   const [scheduleDrafts, setScheduleDrafts] = useState<Record<string, ScheduleDraft>>({});
   const [evidenceDrafts, setEvidenceDrafts] = useState<Record<string, EvidenceDraft>>({});
   const [objectiveDrafts, setObjectiveDrafts] = useState<Record<string, string[]>>({});
+  const [selectedProgramId, setSelectedProgramId] = useState<string | null>(null);
+  const [planViewMode, setPlanViewMode] = useState<'weekly-guide' | 'skills-overview' | 'schedule-history'>('weekly-guide');
+  const [previewWeekNumber, setPreviewWeekNumber] = useState<number | null>(null);
+  const [timerActiveKey, setTimerActiveKey] = useState<string | null>(null);
+  const [timerPaused, setTimerPaused] = useState(false);
+  const [timerSeconds, setTimerSeconds] = useState(0);
+  const [quizOpenKey, setQuizOpenKey] = useState<string | null>(null);
+  const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
+  const [quizResults, setQuizResults] = useState<
+    Record<string, { scorePercent: number; correct: number; total: number; passed: boolean }>
+  >({});
+
+  useEffect(() => {
+    if (!timerActiveKey || timerPaused) return;
+    const interval = window.setInterval(() => {
+      setTimerSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [timerActiveKey, timerPaused]);
 
   const loadPrograms = useCallback(async () => {
     if (!token) {
@@ -441,6 +461,103 @@ export function SkillGapAnalyzer({
       setNotice(`Week ${weekNumber} progress saved.${addedMinutes}${addedEvidence}`);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Could not save this week’s progress.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function logTimedSession(program: LearningProgram, weekNumber: number) {
+    if (!token) {
+      onRequestAuth();
+      return;
+    }
+    const elapsedMinutes = Math.max(1, Math.round(timerSeconds / 60));
+    const key = `${program.id}:${weekNumber}`;
+    const existing = program.week_progress?.find((week) => week.week_number === weekNumber);
+    const focus = program.weekly_plan?.find((week) => week.week_number === weekNumber)?.focus ?? [];
+    const completedFocus = checklistDrafts[key] ?? existing?.completed_focus ?? [];
+
+    setError(null);
+    setNotice(null);
+    setSaving(true);
+    try {
+      const response = await apiFetch(`/api/learning-programs/${program.id}/weeks/${weekNumber}/progress`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          completed_focus: completedFocus.filter((topic) => focus.includes(topic)),
+          study_minutes: elapsedMinutes,
+        }),
+      });
+      const data = (await response.json()) as { program?: LearningProgram; error?: string };
+      if (!response.ok || !data.program) throw new Error(data.error ?? 'Could not log timed study session.');
+      setPrograms((existingPrograms) =>
+        existingPrograms.map((item) => (item.id === data.program!.id ? data.program! : item)),
+      );
+      setTimerActiveKey(null);
+      setTimerPaused(false);
+      setTimerSeconds(0);
+      setNotice(`Logged ${elapsedMinutes} min of study time for Week ${weekNumber}.`);
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Could not log timed study session.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function submitWeeklyQuiz(
+    event: React.FormEvent,
+    program: LearningProgram,
+    weekNumber: number,
+    questions: WeeklyQuizQuestion[],
+  ) {
+    event.preventDefault();
+    if (!token) {
+      onRequestAuth();
+      return;
+    }
+    const key = `${program.id}:${weekNumber}`;
+    let correct = 0;
+    for (const q of questions) {
+      if (quizAnswers[q.id] === q.correctIndex) {
+        correct += 1;
+      }
+    }
+    const scorePercent = Math.round((correct / questions.length) * 100);
+    const passed = scorePercent >= 70;
+
+    const existing = program.week_progress?.find((week) => week.week_number === weekNumber);
+    const focus = program.weekly_plan?.find((week) => week.week_number === weekNumber)?.focus ?? [];
+    const completedFocus = checklistDrafts[key] ?? existing?.completed_focus ?? [];
+
+    setError(null);
+    setNotice(null);
+    setSaving(true);
+    try {
+      const response = await apiFetch(`/api/learning-programs/${program.id}/weeks/${weekNumber}/progress`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          completed_focus: completedFocus.filter((topic) => focus.includes(topic)),
+          test_score_percent: scorePercent,
+        }),
+      });
+      const data = (await response.json()) as { program?: LearningProgram; error?: string };
+      if (!response.ok || !data.program) throw new Error(data.error ?? 'Could not save test result.');
+      setPrograms((existingPrograms) =>
+        existingPrograms.map((item) => (item.id === data.program!.id ? data.program! : item)),
+      );
+      setQuizResults((prev) => ({
+        ...prev,
+        [key]: { scorePercent, correct, total: questions.length, passed },
+      }));
+      if (passed) {
+        setNotice(`Passed Week ${weekNumber} test with ${scorePercent}%! You can now complete Week ${weekNumber}.`);
+      } else {
+        setError(`Scored ${scorePercent}% (${correct}/${questions.length}). At least 70% is required — review the notes and retry.`);
+      }
+    } catch (quizError) {
+      setError(quizError instanceof Error ? quizError.message : 'Could not save test result.');
     } finally {
       setSaving(false);
     }
@@ -842,32 +959,58 @@ export function SkillGapAnalyzer({
         <div className="my-programs-content">
           <div className="my-programs-heading">
             <div>
-              <span className="skill-gap-eyebrow">YOUR PRIVATE PROGRESS</span>
-              <h3>My learning plans</h3>
-              <p className="muted">Weekly ratings are self-reported, not graded by SkillPath.</p>
+              <span className="skill-gap-eyebrow">GUIDED WEEKLY WORKSPACE</span>
+              <h3>My Learning Plans</h3>
+              <p className="muted">Study each week&apos;s video &amp; notes, track time automatically, and pass the 70% test to unlock the next week.</p>
             </div>
             <div className="my-program-actions">
-              <button type="button" className="btn-secondary" onClick={() => downloadProgressCsv(programs)}>
-                Export progress CSV
+              <button type="button" className="btn-secondary btn-sm" onClick={() => downloadProgressCsv(programs)}>
+                Export CSV
               </button>
-              <button type="button" className="btn-secondary" onClick={() => setStudioTab('discover')}>＋ Add a program</button>
+              <button type="button" className="btn-primary btn-sm" onClick={() => setStudioTab('discover')}>
+                + Add Program
+              </button>
             </div>
           </div>
-          <div className="skill-gap-scale">
-            <strong>Proficiency scale</strong>
-            {LEVEL_LABELS.map((label, index) => <span key={label}><b>{index}</b> {label}</span>)}
+
+          <div className="plan-selector-bar" role="tablist" aria-label="Select learning plan">
+            {programs.map((item) => {
+              const isSelected = (selectedProgramId ?? programs[0]?.id) === item.id;
+              const pct = Math.round((item.assessments.length / item.duration_weeks) * 100);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  className={`plan-selector-pill ${isSelected ? 'active' : ''}`}
+                  onClick={() => {
+                    setSelectedProgramId(item.id);
+                    setPreviewWeekNumber(null);
+                    setOpenAssessmentId(null);
+                  }}
+                >
+                  <strong>{item.title}</strong>
+                  <span>{item.target_role} · {pct}%</span>
+                </button>
+              );
+            })}
           </div>
-          <div className="learning-program-list">
-            {programs.map((program) => {
+
+          {(() => {
+            const program = programs.find((p) => p.id === selectedProgramId) ?? programs[0];
+            if (!program) return null;
+
             const completedWeeks = program.assessments.length;
             const nextWeek = completedWeeks + 1;
             const complete = completedWeeks >= program.duration_weeks;
             const isAssessmentOpen = openAssessmentId === program.id;
+            const displayedWeekNumber = previewWeekNumber ?? (complete ? program.duration_weeks : nextWeek);
             const activeWeekPlan = program.weekly_plan?.find((week) => week.week_number === nextWeek);
+            const displayedWeekPlan = program.weekly_plan?.find((week) => week.week_number === displayedWeekNumber);
             const activeWeekProgress = program.week_progress?.find((week) => week.week_number === nextWeek);
             const progressKey = `${program.id}:${nextWeek}`;
             const selectedFocus = checklistDrafts[progressKey] ?? activeWeekProgress?.completed_focus ?? [];
-            const studyMinutes = studyMinutesDrafts[progressKey] ?? '';
             const evidenceDraft = evidenceDrafts[progressKey] ?? { title: '', url: '', notes: '' };
             const evidenceDetailsStarted = Boolean(evidenceDraft.url.trim() || evidenceDraft.notes.trim());
             const evidenceEntries = (program.week_progress ?? []).flatMap((week) =>
@@ -889,432 +1032,651 @@ export function SkillGapAnalyzer({
               (total, week) => total + week.study_sessions.reduce((sum, session) => sum + session.minutes, 0),
               0,
             );
+            const percentDone = Math.round((completedWeeks / program.duration_weeks) * 100);
+            const activeGuide = buildWeeklyStudyGuide(program, activeWeekPlan, nextWeek);
+            const previewGuide = buildWeeklyStudyGuide(program, displayedWeekPlan, displayedWeekNumber);
+
+            const isTimerForThisWeek = timerActiveKey === progressKey;
+            const minsDisplay = String(Math.floor(timerSeconds / 60)).padStart(2, '0');
+            const secsDisplay = String(timerSeconds % 60).padStart(2, '0');
+
+            const latestQuiz = quizResults[progressKey];
+            const testPassed =
+              Boolean(activeWeekProgress?.test_passed) ||
+              (typeof activeWeekProgress?.test_score_percent === 'number' &&
+                activeWeekProgress.test_score_percent >= 70) ||
+              Boolean(latestQuiz?.passed);
+            const bestScore = latestQuiz?.scorePercent ?? activeWeekProgress?.test_score_percent;
+
             return (
-              <article className="learning-program-card" key={program.id}>
+              <article className="learning-program-card clean-plan-card" key={program.id}>
                 <div className="learning-program-header">
                   <div>
                     <span className="program-target">{program.target_role}</span>
                     <h3>{program.title}</h3>
                     <p className="muted">
-                      {program.skills.length} skills <span aria-hidden="true">·</span> {program.duration_weeks} weeks
-                      <span aria-hidden="true"> · </span>{programStudyMinutes} study minutes
+                      {program.skills.length} skills · {program.duration_weeks} weeks · {programStudyMinutes} min studied
+                      {program.source_name && program.source_url && (
+                        <>
+                          {' · '}
+                          <a className="program-source-link" href={program.source_url} target="_blank" rel="noreferrer">
+                            {program.source_name} ↗
+                          </a>
+                        </>
+                      )}
                     </p>
-                    {program.source_name && program.source_url && (
-                      <a className="program-source-link" href={program.source_url} target="_blank" rel="noreferrer">
-                        {program.source_name} <span aria-hidden="true">↗</span>
-                      </a>
-                    )}
                   </div>
                   <div className={`program-status ${complete ? 'program-status-complete' : ''}`}>
-                    {complete ? 'Program complete' : `Week ${nextWeek} of ${program.duration_weeks}`}
+                    {complete ? 'Completed ✓' : `Week ${nextWeek} of ${program.duration_weeks}`}
                   </div>
                 </div>
-                <div className="program-progress-track" role="progressbar" aria-label={`${program.title} weekly assessments`} aria-valuenow={completedWeeks} aria-valuemin={0} aria-valuemax={program.duration_weeks}>
-                  <span style={{ width: `${(completedWeeks / program.duration_weeks) * 100}%` }} />
+
+                <div
+                  className="program-progress-track"
+                  role="progressbar"
+                  aria-label={`${program.title} weekly progress`}
+                  aria-valuenow={completedWeeks}
+                  aria-valuemin={0}
+                  aria-valuemax={program.duration_weeks}
+                >
+                  <span style={{ width: `${percentDone}%` }} />
                 </div>
                 <div className="program-progress-caption">
-                  <span>{completedWeeks} of {program.duration_weeks} weekly assessments recorded</span>
-                  <span>{Math.round((completedWeeks / program.duration_weeks) * 100)}%</span>
+                  <span>{completedWeeks} of {program.duration_weeks} weeks completed</span>
+                  <span>{percentDone}%</span>
                 </div>
 
-                {!complete && (
-                  <details className="program-schedule">
-                    <summary>{program.schedule ? 'Adjust study schedule' : 'Set a target date & weekly study time'}</summary>
-                    <form onSubmit={(event) => void saveSchedule(event, program)}>
-                      <p className="muted">
-                        Personal planning only: this schedule does not change the provider’s course or guarantee completion.
-                        Saving again recalculates milestones from your current week.
-                      </p>
-                      <div className="schedule-fields">
-                        <label className="field-group">
-                          Target completion date
-                          <input
-                            type="date"
-                            min={new Date().toISOString().slice(0, 10)}
-                            value={scheduleDraft.target_completion_date}
-                            required
-                            disabled={saving}
-                            onChange={(event) => setScheduleDrafts((existing) => ({
-                              ...existing,
-                              [program.id]: { ...scheduleDraft, target_completion_date: event.target.value },
-                            }))}
-                          />
-                        </label>
-                        <label className="field-group">
-                          Study time goal (hours/week)
-                          <input
-                            type="number"
-                            min="0.5"
-                            max="60"
-                            step="0.5"
-                            value={scheduleDraft.hours_per_week}
-                            required
-                            disabled={saving}
-                            onChange={(event) => setScheduleDrafts((existing) => ({
-                              ...existing,
-                              [program.id]: { ...scheduleDraft, hours_per_week: event.target.value },
-                            }))}
-                          />
-                        </label>
-                      </div>
-                      <div className="schedule-actions">
-                        <button type="submit" className="btn-primary btn-sm" disabled={saving}>
-                          {saving ? 'Saving…' : 'Save schedule'}
-                        </button>
-                        {program.schedule && (
-                          <button type="button" className="btn-ghost" disabled={saving} onClick={() => void clearSchedule(program)}>
-                            Remove schedule
-                          </button>
-                        )}
-                      </div>
-                      {program.schedule && (
-                        <div className="schedule-milestones">
-                          <strong>
-                            {program.schedule.hours_per_week} hours/week · target {new Date(`${program.schedule.target_completion_date}T00:00:00`).toLocaleDateString()}
-                          </strong>
-                          <span className="schedule-weekly-total">
-                            Week {nextWeek}: {activeWeekMinutes} / {program.schedule.hours_per_week * 60} study minutes logged
-                          </span>
-                          {milestones.length > 0 ? (
-                            <ol>
-                              {milestones.map((milestone) => (
-                                <li key={milestone.week_number}>
-                                  <span>Week {milestone.week_number}</span>
-                                  <time dateTime={milestone.date}>{new Date(`${milestone.date}T00:00:00`).toLocaleDateString()}</time>
-                                </li>
-                              ))}
-                            </ol>
-                          ) : <p className="muted">No remaining weekly milestones.</p>}
-                        </div>
-                      )}
-                    </form>
-                  </details>
-                )}
-
-                {program.certification_objectives && program.certification_objectives.length > 0 && (
-                  <form className="certification-objectives" onSubmit={(event) => void saveObjectives(event, program)}>
-                    <div className="certification-objectives-heading">
-                      <div>
-                        <strong>Official exam objectives</strong>
-                        <p className="muted">Self-checklist only; checking every area does not certify exam readiness.</p>
-                      </div>
-                      {program.source_url && (
-                        <a href={program.source_url} target="_blank" rel="noreferrer">Provider reference ↗</a>
-                      )}
-                    </div>
-                    <fieldset>
-                      <legend>{selectedObjectives.length} of {program.certification_objectives.length} reviewed</legend>
-                      {program.certification_objectives.map((objective) => (
-                        <label key={objective}>
-                          <input
-                            type="checkbox"
-                            checked={selectedObjectives.includes(objective)}
-                            disabled={saving}
-                            onChange={(event) => setObjectiveDrafts((existing) => {
-                              const current = existing[program.id] ?? savedObjectives;
-                              return {
-                                ...existing,
-                                [program.id]: event.target.checked
-                                  ? [...current, objective]
-                                  : current.filter((item) => item !== objective),
-                              };
-                            })}
-                          />
-                          <span>{objective}</span>
-                        </label>
-                      ))}
-                    </fieldset>
-                    <button type="submit" className="btn-secondary btn-sm" disabled={saving || !objectivesChanged}>
-                      Save objective checklist
-                    </button>
-                  </form>
-                )}
-
-                {!complete && (
-                  <form
-                    className="weekly-learning-checklist"
-                    onSubmit={(event) => void submitWeekProgress(event, program, nextWeek)}
+                <div className="plan-subtabs" role="tablist" aria-label="Plan sections">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={planViewMode === 'weekly-guide'}
+                    className={`plan-subtab ${planViewMode === 'weekly-guide' ? 'active' : ''}`}
+                    onClick={() => setPlanViewMode('weekly-guide')}
                   >
-                    <div className="weekly-learning-heading">
-                      <div>
-                        <span className="skill-gap-eyebrow">WEEK {nextWeek} LEARNING TRACKER</span>
-                        <h4>{activeWeekPlan?.title ?? 'Track this week’s learning'}</h4>
-                      </div>
-                      <span className="weekly-time-total">{activeWeekMinutes} min logged</span>
-                    </div>
-                    {activeWeekPlan ? (
-                      <fieldset className="weekly-task-checklist">
-                        <legend>Lesson checklist</legend>
-                        {activeWeekPlan.focus.map((topic) => (
-                          <label key={topic}>
-                            <input
-                              type="checkbox"
-                              checked={selectedFocus.includes(topic)}
-                              disabled={saving}
-                              onChange={(event) => setChecklistDrafts((drafts) => ({
-                                ...drafts,
-                                [progressKey]: event.target.checked
-                                  ? [...selectedFocus, topic]
-                                  : selectedFocus.filter((selected) => selected !== topic),
-                              }))}
-                            />
-                            <span>{topic}</span>
-                          </label>
-                        ))}
-                      </fieldset>
-                    ) : (
-                      <p className="muted">This custom program has no linked lesson checklist. You can still log study time.</p>
-                    )}
-                    <fieldset className="evidence-entry">
-                      <legend>Project or practice evidence <span className="muted">(optional)</span></legend>
-                      <label className="field-group">
-                        Evidence title
-                        <input
-                          value={evidenceDraft.title}
-                          maxLength={120}
-                          required={Boolean(evidenceDraft.url.trim() || evidenceDraft.notes.trim())}
-                          disabled={saving}
-                          onChange={(event) => setEvidenceDrafts((existing) => ({
-                            ...existing,
-                            [progressKey]: { ...evidenceDraft, title: event.target.value },
-                          }))}
-                          placeholder="e.g. Built an accessible dashboard"
-                        />
-                      </label>
-                      <label className="field-group">
-                        Public HTTPS link <span className="muted">(optional)</span>
-                        <input
-                          type="url"
-                          value={evidenceDraft.url}
-                          disabled={saving}
-                          onChange={(event) => setEvidenceDrafts((existing) => ({
-                            ...existing,
-                            [progressKey]: { ...evidenceDraft, url: event.target.value },
-                          }))}
-                          placeholder="https://…"
-                        />
-                      </label>
-                      <label className="field-group">
-                        Notes <span className="muted">(optional)</span>
-                        <textarea
-                          value={evidenceDraft.notes}
-                          maxLength={1000}
-                          rows={2}
-                          disabled={saving}
-                          onChange={(event) => setEvidenceDrafts((existing) => ({
-                            ...existing,
-                            [progressKey]: { ...evidenceDraft, notes: event.target.value },
-                          }))}
-                          placeholder="What did you make or practice?"
-                        />
-                      </label>
-                    </fieldset>
-                    <div className="weekly-study-entry">
-                      <label className="field-group">
-                        Log study time
-                        <span className="study-minutes-input">
-                          <input
-                            type="number"
-                            min="1"
-                            max="600"
-                            step="1"
-                            value={studyMinutes}
-                            disabled={saving}
-                            onChange={(event) => setStudyMinutesDrafts((drafts) => ({
-                              ...drafts,
-                              [progressKey]: event.target.value,
-                            }))}
-                            placeholder="Minutes"
-                            aria-label="Study session duration in minutes"
-                          />
-                          <span>minutes</span>
-                        </span>
-                      </label>
-                      <button
-                        type="submit"
-                        className="btn-primary"
-                        disabled={saving || (!checklistChanged && !studyMinutes && !evidenceDraft.title.trim() && !evidenceDetailsStarted)}
-                      >
-                        {saving ? 'Saving…' : 'Save weekly progress'}
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                {evidenceEntries.length > 0 && (
-                  <details className="evidence-history">
-                    <summary>Project evidence ({evidenceEntries.length})</summary>
-                    <ul>
-                      {evidenceEntries.map((evidence) => (
-                        <li key={evidence.id}>
-                          <span>Week {evidence.week_number} · {new Date(evidence.created_at).toLocaleDateString()}</span>
-                          <strong>{evidence.title}</strong>
-                          {evidence.notes && <p>{evidence.notes}</p>}
-                          {evidence.url && <a href={evidence.url} target="_blank" rel="noreferrer">Open evidence ↗</a>}
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
-
-                {program.weekly_plan && (
-                  <details className="course-weekly-plan">
-                    <summary>View {program.weekly_plan.length}-week learning plan</summary>
-                    <ol className="course-week-list">
-                      {program.weekly_plan.map((week) => (
-                        <li className={`${week.week_number === nextWeek && !complete ? 'course-week-current' : ''} ${week.week_number <= completedWeeks ? 'course-week-done' : ''}`} key={week.week_number}>
-                          <span className="course-week-number">{week.week_number <= completedWeeks ? '✓' : `W${week.week_number}`}</span>
-                          <div className="course-week-copy">
-                            <strong>{week.title}</strong>
-                            <span>{week.focus.join(' · ')}</span>
-                          </div>
-                          <a href={week.resource_url} target="_blank" rel="noreferrer" aria-label={`Open ${week.title} on the provider website`}>Study ↗</a>
-                        </li>
-                      ))}
-                    </ol>
-                  </details>
-                )}
-
-                <div className="skill-gap-list">
-                  {program.skills.map((skill) => {
-                    const level = currentLevel(program, skill);
-                    const gap = Math.max(0, skill.target_level - level);
-                    const progress = Math.min(100, Math.round((level / skill.target_level) * 100));
-                    const relatedWeeks = (program.weekly_plan ?? []).filter((week) =>
-                      (skill.related_week_numbers ?? []).includes(week.week_number),
-                    );
-                    const timeline = [
-                      { week_number: 0, assessed_at: program.created_at, level: skill.starting_level },
-                      ...program.assessments.flatMap((assessment) => {
-                        const rating = assessment.ratings.find((item) => item.skill_id === skill.id);
-                        return rating
-                          ? [{ week_number: assessment.week_number, assessed_at: assessment.assessed_at, level: rating.level }]
-                          : [];
-                      }),
-                    ];
-                    return (
-                      <div className="skill-gap-row" key={skill.id}>
-                        <div className="skill-gap-row-top">
-                          <strong>{skill.name}</strong>
-                          <span className={gap > 0 ? 'gap-remaining' : 'gap-achieved'}>
-                            {gap > 0 ? `${gap} level${gap === 1 ? '' : 's'} to target` : 'Target reached'}
-                          </span>
-                        </div>
-                        <div className="skill-gap-bar" aria-label={`${skill.name}: ${progress}% of target level`}>
-                          <span style={{ width: `${progress}%` }} />
-                        </div>
-                        <div className="skill-gap-level-caption">
-                          <span>Current: {level} · {LEVEL_LABELS[level]}</span>
-                          <span>Target: {skill.target_level} · {LEVEL_LABELS[skill.target_level]}</span>
-                        </div>
-                        {gap > 0 && (
-                          <div className="skill-gap-course-links">
-                            <span>Course lessons for this gap</span>
-                            {relatedWeeks.length > 0 ? relatedWeeks.map((week) => (
-                              <a href={week.resource_url} target="_blank" rel="noreferrer" key={week.week_number}>
-                                Week {week.week_number}: {week.title} ↗
-                              </a>
-                            )) : <span className="muted">No matching course weeks are mapped.</span>}
-                          </div>
-                        )}
-                        <details className="skill-progress-timeline">
-                          <summary>Skill progress timeline ({timeline.length} {timeline.length === 1 ? 'point' : 'points'})</summary>
-                          <ol>
-                            {timeline.map((point) => (
-                              <li key={point.week_number}>
-                                <span>{point.week_number === 0 ? 'Baseline' : `Week ${point.week_number}`}</span>
-                                <div
-                                  className="timeline-level-track"
-                                  role="img"
-                                  aria-label={`${point.week_number === 0 ? 'Baseline' : `Week ${point.week_number}`}: ${point.level} of 4, ${LEVEL_LABELS[point.level]}`}
-                                >
-                                  <span style={{ width: `${(point.level / 4) * 100}%` }} />
-                                </div>
-                                <strong>{point.level}/4 · {LEVEL_LABELS[point.level]}</strong>
-                                <time dateTime={point.assessed_at}>{new Date(point.assessed_at).toLocaleDateString()}</time>
-                              </li>
-                            ))}
-                          </ol>
-                        </details>
-                      </div>
-                    );
-                  })}
+                    1. Week-by-Week Guide
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={planViewMode === 'skills-overview'}
+                    className={`plan-subtab ${planViewMode === 'skills-overview' ? 'active' : ''}`}
+                    onClick={() => setPlanViewMode('skills-overview')}
+                  >
+                    2. Skill Gaps ({program.skills.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={planViewMode === 'schedule-history'}
+                    className={`plan-subtab ${planViewMode === 'schedule-history' ? 'active' : ''}`}
+                    onClick={() => setPlanViewMode('schedule-history')}
+                  >
+                    3. Schedule &amp; History
+                  </button>
                 </div>
 
-                {!complete && (
-                  <div className="weekly-assessment-wrap">
-                    {!isAssessmentOpen ? (
-                      <button type="button" className="btn-secondary" onClick={() => {
-                        setRatings({});
-                        setReflection('');
-                        setOpenAssessmentId(program.id);
-                      }}>
-                        Record week {nextWeek} assessment
-                      </button>
-                    ) : (
-                      <form className="weekly-assessment-form" onSubmit={(event) => void submitAssessment(event, program)}>
-                        <div>
-                          <span className="skill-gap-eyebrow">WEEK {nextWeek} CHECK-IN</span>
-                          <h4>{program.weekly_plan?.[nextWeek - 1]?.title ?? 'How are you progressing?'}</h4>
-                          <p className="muted">Rate every skill based on what you can demonstrate today.</p>
-                          {program.weekly_plan?.[nextWeek - 1] && (
-                            <div className="current-week-focus">
-                              <span>THIS WEEK'S FOCUS</span>
-                              <p>{program.weekly_plan[nextWeek - 1]?.focus.join(' · ')}</p>
-                              <a href={program.weekly_plan[nextWeek - 1]?.resource_url} target="_blank" rel="noreferrer">Open this week's course material ↗</a>
-                            </div>
+                {planViewMode === 'weekly-guide' && (
+                  <div className="weekly-guide-workspace">
+                    {program.weekly_plan && program.weekly_plan.length > 0 && (
+                      <div className="week-roadmap-strip" aria-label="Week-by-week roadmap">
+                        {program.weekly_plan.map((week) => {
+                          const isDone = week.week_number <= completedWeeks;
+                          const isCurrent = week.week_number === nextWeek && !complete;
+                          const isViewing = week.week_number === displayedWeekNumber;
+                          return (
+                            <button
+                              key={week.week_number}
+                              type="button"
+                              className={`week-chip ${isDone ? 'done' : ''} ${isCurrent ? 'current' : ''} ${isViewing ? 'viewing' : ''}`}
+                              onClick={() => setPreviewWeekNumber(week.week_number)}
+                            >
+                              <span>{isDone ? `W${week.week_number} ✓` : `W${week.week_number}`}</span>
+                              <small>{isCurrent ? 'Current' : isDone ? 'Done' : 'Locked'}</small>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {displayedWeekNumber !== nextWeek && displayedWeekPlan && (
+                      <div className="week-preview-box">
+                        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                          <div>
+                            <span className="skill-gap-eyebrow">
+                              {displayedWeekNumber <= completedWeeks ? `COMPLETED · WEEK ${displayedWeekNumber}` : `UPCOMING · WEEK ${displayedWeekNumber}`}
+                            </span>
+                            <h4 style={{ margin: '4px 0' }}>{displayedWeekPlan.title}</h4>
+                          </div>
+                          {!complete && (
+                            <button type="button" className="btn-primary btn-sm" onClick={() => setPreviewWeekNumber(null)}>
+                              Back to Current Week (W{nextWeek})
+                            </button>
                           )}
                         </div>
-                        <div className="weekly-rating-grid">
-                          {program.skills.map((skill) => (
-                            <label className="weekly-rating" key={skill.id}>
-                              <span>{skill.name}</span>
-                              <select value={ratings[skill.id] ?? ''} required onChange={(event) => setRatings((existing) => ({ ...existing, [skill.id]: event.target.value }))}>
-                                <option value="">Choose current level</option>
-                                {LEVEL_LABELS.map((label, level) => <option key={label} value={level}>{level} · {label}</option>)}
-                              </select>
-                            </label>
-                          ))}
+                        <div className="study-materials-grid" style={{ marginTop: 12 }}>
+                          <div className="material-box">
+                            <strong>Video &amp; Lesson</strong>
+                            <a href={previewGuide.videoUrl} target="_blank" rel="noreferrer">{previewGuide.videoLabel} ↗</a>
+                          </div>
+                          <div className="material-box">
+                            <strong>Study Notes</strong>
+                            <ul>{previewGuide.notes.map((n) => <li key={n}>{n}</li>)}</ul>
+                          </div>
+                          <div className="material-box">
+                            <strong>Useful Material</strong>
+                            <ul>
+                              {previewGuide.usefulMaterials.map((m) => (
+                                <li key={m.url}><a href={m.url} target="_blank" rel="noreferrer">{m.label} ↗</a></li>
+                              ))}
+                            </ul>
+                          </div>
                         </div>
-                        <label className="field-group">
-                          Weekly reflection <span className="muted">(optional)</span>
-                          <textarea value={reflection} maxLength={1000} rows={3} onChange={(event) => setReflection(event.target.value)} placeholder="What did you practice? What will you focus on next week?" />
-                        </label>
-                        <div className="program-form-actions">
-                          <button type="button" className="btn-secondary" onClick={() => setOpenAssessmentId(null)}>Cancel</button>
-                          <button type="submit" className="btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save week assessment'}</button>
+                      </div>
+                    )}
+
+                    {!complete && displayedWeekNumber === nextWeek && (
+                      <div className="active-week-card">
+                        <div className="weekly-learning-heading">
+                          <div>
+                            <span className="skill-gap-eyebrow">WEEK {nextWeek} OF {program.duration_weeks}</span>
+                            <h4>{activeWeekPlan?.title ?? `Week ${nextWeek} Study Plan`}</h4>
+                          </div>
+                          <span className="weekly-time-total">{activeWeekMinutes} min logged this week</span>
                         </div>
-                      </form>
+
+                        {/* 1. Video Lecture, Study Notes & Useful Material */}
+                        <div className="study-materials-grid">
+                          <div className="material-box">
+                            <strong>1. Video Lecture &amp; Lesson</strong>
+                            <p className="muted" style={{ margin: '4px 0 8px' }}>{activeGuide.videoLabel}</p>
+                            <a href={activeGuide.videoUrl} target="_blank" rel="noreferrer" className="btn-primary btn-sm">
+                              Watch on YouTube ↗
+                            </a>
+                          </div>
+                          <div className="material-box">
+                            <strong>2. Study Notes</strong>
+                            <ul>
+                              {activeGuide.notes.map((note) => <li key={note}>{note}</li>)}
+                            </ul>
+                          </div>
+                          <div className="material-box">
+                            <strong>3. Useful Material</strong>
+                            <ul>
+                              {activeGuide.usefulMaterials.map((mat) => (
+                                <li key={mat.url}>
+                                  <a href={mat.url} target="_blank" rel="noreferrer">{mat.label} ↗</a>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        </div>
+
+                        {/* 2. Automatic Live Study Timer */}
+                        <div className="study-timer-bar">
+                          <div>
+                            <strong>Study Timer</strong>
+                            <p className="muted" style={{ margin: 0 }}>
+                              Click Start Studying — your study minutes are calculated automatically.
+                            </p>
+                          </div>
+                          <div className="row" style={{ alignItems: 'center' }}>
+                            <span className="timer-readout" aria-live="polite">
+                              {isTimerForThisWeek ? `${minsDisplay}:${secsDisplay}` : '00:00'}
+                            </span>
+                            {!isTimerForThisWeek ? (
+                              <button
+                                type="button"
+                                className="btn-primary btn-sm"
+                                onClick={() => {
+                                  setTimerActiveKey(progressKey);
+                                  setTimerPaused(false);
+                                  setTimerSeconds(0);
+                                }}
+                              >
+                                ▶ Start Studying
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn-secondary btn-sm"
+                                  onClick={() => setTimerPaused((p) => !p)}
+                                >
+                                  {timerPaused ? 'Resume' : 'Pause'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-primary btn-sm"
+                                  disabled={saving}
+                                  onClick={() => void logTimedSession(program, nextWeek)}
+                                >
+                                  {saving ? 'Logging…' : 'Stop & Log Time'}
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Topics Covered This Week (clean summary) & Optional Evidence */}
+                        <form
+                          className="weekly-learning-checklist"
+                          style={{ border: 'none', padding: 0, background: 'transparent', marginTop: 14 }}
+                          onSubmit={(event) => void submitWeekProgress(event, program, nextWeek)}
+                        >
+                          {activeWeekPlan && (
+                            <div className="topics-card">
+                              <div className="topics-card-header">
+                                <strong>Topics Covered This Week</strong>
+                                <span className="topics-count-pill">
+                                  {activeWeekPlan.focus.length} topics
+                                </span>
+                              </div>
+                              <div className="topic-check-grid">
+                                {activeWeekPlan.focus.map((topic) => (
+                                  <div key={topic} className="topic-check-item">
+                                    <span>• {topic}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          <details className="optional-evidence-drawer">
+                            <summary>Add project link or study note (optional)</summary>
+                            <div className="evidence-entry" style={{ marginTop: 10 }}>
+                              <label className="field-group">
+                                Project / practice title
+                                <input
+                                  value={evidenceDraft.title}
+                                  maxLength={120}
+                                  required={Boolean(evidenceDraft.url.trim() || evidenceDraft.notes.trim())}
+                                  disabled={saving}
+                                  onChange={(event) => setEvidenceDrafts((existing) => ({
+                                    ...existing,
+                                    [progressKey]: { ...evidenceDraft, title: event.target.value },
+                                  }))}
+                                  placeholder="e.g. Built a responsive card layout"
+                                />
+                              </label>
+                              <label className="field-group">
+                                Public HTTPS link (optional)
+                                <input
+                                  type="url"
+                                  value={evidenceDraft.url}
+                                  disabled={saving}
+                                  onChange={(event) => setEvidenceDrafts((existing) => ({
+                                    ...existing,
+                                    [progressKey]: { ...evidenceDraft, url: event.target.value },
+                                  }))}
+                                  placeholder="https://github.com/..."
+                                />
+                              </label>
+                              <label className="field-group">
+                                Notes (optional)
+                                <textarea
+                                  value={evidenceDraft.notes}
+                                  maxLength={1000}
+                                  rows={2}
+                                  disabled={saving}
+                                  onChange={(event) => setEvidenceDrafts((existing) => ({
+                                    ...existing,
+                                    [progressKey]: { ...evidenceDraft, notes: event.target.value },
+                                  }))}
+                                  placeholder="Key takeaways from this week..."
+                                />
+                              </label>
+                            </div>
+                          </details>
+
+                          {(checklistChanged || evidenceDraft.title.trim() || evidenceDetailsStarted) && (
+                            <div className="row" style={{ justifyContent: 'flex-end', marginTop: 8 }}>
+                              <button type="submit" className="btn-secondary btn-sm" disabled={saving}>
+                                {saving ? 'Saving…' : 'Save Checklist / Note'}
+                              </button>
+                            </div>
+                          )}
+                        </form>
+
+                        {/* 3. End-of-Week Mastery Test (70% Pass Required) */}
+                        <div className="weekly-test-section">
+                          <div className="checkin-cta-bar">
+                            <div>
+                              <strong>
+                                Week {nextWeek} Mastery Test (70% to Pass)
+                                {typeof bestScore === 'number' && ` — Latest: ${bestScore}%`}
+                              </strong>
+                              <p className="muted" style={{ margin: 0 }}>
+                                {testPassed
+                                  ? `Passed with ${bestScore}%! You can now complete Week ${nextWeek} and unlock Week ${nextWeek + 1}.`
+                                  : 'Pass the 5-question check (70%+) to unlock the next week.'}
+                              </p>
+                            </div>
+                            <div className="row">
+                              <button
+                                type="button"
+                                className={testPassed ? 'btn-secondary btn-sm' : 'btn-primary'}
+                                onClick={() => {
+                                  setQuizOpenKey((cur) => (cur === progressKey ? null : progressKey));
+                                  setQuizAnswers({});
+                                }}
+                              >
+                                {quizOpenKey === progressKey
+                                  ? 'Hide Test'
+                                  : testPassed
+                                    ? 'Retake Test'
+                                    : latestQuiz && !latestQuiz.passed
+                                      ? 'Retry Week Test'
+                                      : `Take Week ${nextWeek} Test →`}
+                              </button>
+                              {testPassed && !isAssessmentOpen && (
+                                <button
+                                  type="button"
+                                  className="btn-primary"
+                                  onClick={() => {
+                                    setRatings({});
+                                    setReflection('');
+                                    setOpenAssessmentId(program.id);
+                                  }}
+                                >
+                                  Complete Week {nextWeek} →
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {quizOpenKey === progressKey && (
+                            <form
+                              className="weekly-quiz-form"
+                              onSubmit={(event) => void submitWeeklyQuiz(event, program, nextWeek, activeGuide.questions)}
+                            >
+                              {activeGuide.questions.map((q, idx) => {
+                                const chosen = quizAnswers[q.id];
+                                const showFeedback = Boolean(latestQuiz);
+                                const isCorrect = chosen === q.correctIndex;
+                                return (
+                                  <fieldset key={q.id} className="quiz-question-box">
+                                    <legend>{idx + 1}. {q.prompt}</legend>
+                                    <div className="quiz-options">
+                                      {q.options.map((opt, optIdx) => (
+                                        <label key={opt}>
+                                          <input
+                                            type="radio"
+                                            name={`quiz-${progressKey}-${q.id}`}
+                                            required
+                                            checked={chosen === optIdx}
+                                            onChange={() => setQuizAnswers((prev) => ({ ...prev, [q.id]: optIdx }))}
+                                          />
+                                          <span>{opt}</span>
+                                        </label>
+                                      ))}
+                                    </div>
+                                    {showFeedback && (
+                                      <p className={isCorrect ? 'quiz-feedback-ok' : 'quiz-feedback-bad'}>
+                                        {isCorrect ? '✓ Correct — ' : '✗ Review: '}{q.explanation}
+                                      </p>
+                                    )}
+                                  </fieldset>
+                                );
+                              })}
+                              <div className="row" style={{ justifyContent: 'flex-end' }}>
+                                <button type="submit" className="btn-primary" disabled={saving}>
+                                  {saving ? 'Grading…' : 'Submit Test Answers'}
+                                </button>
+                              </div>
+                            </form>
+                          )}
+
+                          {testPassed && isAssessmentOpen && (
+                            <form className="weekly-assessment-form" style={{ marginTop: 14 }} onSubmit={(event) => void submitAssessment(event, program)}>
+                              <div>
+                                <span className="skill-gap-eyebrow">UNLOCK WEEK {nextWeek + 1}</span>
+                                <h4>Confirm your Week {nextWeek} skill confidence</h4>
+                                <p className="muted">Rate your current skill levels to advance to the next week.</p>
+                              </div>
+                              <div className="weekly-rating-grid">
+                                {program.skills.map((skill) => (
+                                  <label className="weekly-rating" key={skill.id}>
+                                    <span>{skill.name}</span>
+                                    <select value={ratings[skill.id] ?? ''} required onChange={(event) => setRatings((existing) => ({ ...existing, [skill.id]: event.target.value }))}>
+                                      <option value="">Choose current level</option>
+                                      {LEVEL_LABELS.map((label, level) => <option key={label} value={level}>{level} · {label}</option>)}
+                                    </select>
+                                  </label>
+                                ))}
+                              </div>
+                              <label className="field-group">
+                                Weekly reflection <span className="muted">(optional)</span>
+                                <textarea value={reflection} maxLength={1000} rows={2} onChange={(event) => setReflection(event.target.value)} placeholder="What clicked this week?" />
+                              </label>
+                              <div className="program-form-actions">
+                                <button type="button" className="btn-secondary" onClick={() => setOpenAssessmentId(null)}>Cancel</button>
+                                <button type="submit" className="btn-primary" disabled={saving}>{saving ? 'Saving…' : `Finish Week ${nextWeek}`}</button>
+                              </div>
+                            </form>
+                          )}
+                        </div>
+                      </div>
                     )}
                   </div>
                 )}
 
-                {program.assessments.length > 0 && (
-                  <details className="assessment-history">
-                    <summary>Weekly assessment history ({program.assessments.length})</summary>
-                    <div className="assessment-history-list">
-                      {program.assessments.map((assessment) => (
-                        <div className="assessment-history-entry" key={assessment.week_number}>
-                          <div className="assessment-history-heading">
-                            <strong>Week {assessment.week_number}</strong>
-                            <span>{new Date(assessment.assessed_at).toLocaleDateString()}</span>
-                          </div>
-                          <div className="assessment-history-ratings">
-                            {program.skills.map((skill) => {
-                              const rating = assessment.ratings.find((item) => item.skill_id === skill.id);
-                              return <span key={skill.id}>{skill.name}: <strong>{rating ? `${rating.level} · ${LEVEL_LABELS[rating.level]}` : '—'}</strong></span>;
-                            })}
-                          </div>
-                          {assessment.reflection && <p className="muted assessment-reflection">{assessment.reflection}</p>}
-                        </div>
-                      ))}
+                {planViewMode === 'skills-overview' && (
+                  <div className="skills-overview-panel">
+                    <div className="table-scroll">
+                      <table className="data-table clean-skills-table">
+                        <thead>
+                          <tr>
+                            <th>Skill</th>
+                            <th>Current → Target</th>
+                            <th>Status</th>
+                            <th>Study Weeks</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {program.skills.map((skill) => {
+                            const level = currentLevel(program, skill);
+                            const gap = Math.max(0, skill.target_level - level);
+                            const progress = Math.min(100, Math.round((level / skill.target_level) * 100));
+                            const relatedWeeks = (program.weekly_plan ?? []).filter((week) =>
+                              (skill.related_week_numbers ?? []).includes(week.week_number),
+                            );
+                            return (
+                              <tr key={skill.id}>
+                                <td><strong>{skill.name}</strong></td>
+                                <td style={{ minWidth: 200 }}>
+                                  <div className="skill-gap-bar" style={{ marginBottom: 4 }}>
+                                    <span style={{ width: `${progress}%` }} />
+                                  </div>
+                                  <span className="muted" style={{ fontSize: '0.8rem' }}>
+                                    {LEVEL_LABELS[level]} ({level}) → {LEVEL_LABELS[skill.target_level]} ({skill.target_level})
+                                  </span>
+                                </td>
+                                <td>
+                                  <span className={`status-badge ${gap === 0 ? 'status-active' : 'status-disabled'}`}>
+                                    {gap > 0 ? `${gap} ${gap === 1 ? 'level' : 'levels'} gap` : 'Target met ✓'}
+                                  </span>
+                                </td>
+                                <td>
+                                  {relatedWeeks.length > 0 ? (
+                                    <div className="row" style={{ gap: 6 }}>
+                                      {relatedWeeks.map((week) => (
+                                        <a
+                                          key={week.week_number}
+                                          href={week.resource_url}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          className="week-link-chip"
+                                          title={week.title}
+                                        >
+                                          W{week.week_number} ↗
+                                        </a>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <span className="muted">—</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
                     </div>
-                  </details>
+                  </div>
+                )}
+
+                {planViewMode === 'schedule-history' && (
+                  <div className="schedule-history-grid">
+                    <div className="material-box">
+                      <h4 style={{ marginTop: 0, marginBottom: 8 }}>Study Schedule</h4>
+                      {complete ? (
+                        <p className="muted">All {program.duration_weeks} weeks completed!</p>
+                      ) : (
+                        <form onSubmit={(event) => void saveSchedule(event, program)}>
+                          <div className="schedule-fields">
+                            <label className="field-group">
+                              Target completion date
+                              <input
+                                type="date"
+                                min={new Date().toISOString().slice(0, 10)}
+                                value={scheduleDraft.target_completion_date}
+                                required
+                                disabled={saving}
+                                onChange={(event) => setScheduleDrafts((existing) => ({
+                                  ...existing,
+                                  [program.id]: { ...scheduleDraft, target_completion_date: event.target.value },
+                                }))}
+                              />
+                            </label>
+                            <label className="field-group">
+                              Hours per week
+                              <input
+                                type="number"
+                                min="0.5"
+                                max="60"
+                                step="0.5"
+                                value={scheduleDraft.hours_per_week}
+                                required
+                                disabled={saving}
+                                onChange={(event) => setScheduleDrafts((existing) => ({
+                                  ...existing,
+                                  [program.id]: { ...scheduleDraft, hours_per_week: event.target.value },
+                                }))}
+                              />
+                            </label>
+                          </div>
+                          <div className="row" style={{ marginTop: 10 }}>
+                            <button type="submit" className="btn-primary btn-sm" disabled={saving}>
+                              {saving ? 'Saving…' : 'Save Schedule'}
+                            </button>
+                            {program.schedule && (
+                              <button type="button" className="btn-ghost" disabled={saving} onClick={() => void clearSchedule(program)}>
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                          {program.schedule && milestones.length > 0 && (
+                            <div className="schedule-milestones" style={{ marginTop: 12 }}>
+                              <strong>Next Milestones ({program.schedule.hours_per_week} hrs/week)</strong>
+                              <ol>
+                                {milestones.map((milestone) => (
+                                  <li key={milestone.week_number}>
+                                    <span>Week {milestone.week_number}</span>
+                                    <time dateTime={milestone.date}>{new Date(`${milestone.date}T00:00:00`).toLocaleDateString()}</time>
+                                  </li>
+                                ))}
+                              </ol>
+                            </div>
+                          )}
+                        </form>
+                      )}
+                    </div>
+
+                    <div className="material-box">
+                      <h4 style={{ marginTop: 0, marginBottom: 8 }}>Learning History</h4>
+                      <div className="history-summary-pills">
+                        <span><strong>{completedWeeks}</strong> / {program.duration_weeks} weeks</span>
+                        <span><strong>{programStudyMinutes}</strong> min studied</span>
+                        <span><strong>{evidenceEntries.length}</strong> notes/links</span>
+                      </div>
+
+                      {program.assessments.length === 0 && evidenceEntries.length === 0 ? (
+                        <p className="muted" style={{ marginTop: 10 }}>
+                          No completed weeks or project notes yet. Finish Week 1&apos;s test in the Week-by-Week Guide to record your first milestone.
+                        </p>
+                      ) : (
+                        <>
+                          {program.assessments.length > 0 && (
+                            <div className="history-list" style={{ marginTop: 12 }}>
+                              <strong>Completed Check-ins</strong>
+                              <ul>
+                                {program.assessments.map((assessment) => (
+                                  <li key={assessment.week_number}>
+                                    <span>Week {assessment.week_number} · {new Date(assessment.assessed_at).toLocaleDateString()}</span>
+                                    {assessment.reflection && <p className="muted" style={{ margin: '2px 0 0' }}>{assessment.reflection}</p>}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                          {evidenceEntries.length > 0 && (
+                            <div className="history-list" style={{ marginTop: 12 }}>
+                              <strong>Saved Project Notes</strong>
+                              <ul>
+                                {evidenceEntries.map((ev) => (
+                                  <li key={ev.id}>
+                                    <span>Week {ev.week_number}: <strong>{ev.title}</strong></span>
+                                    {ev.url && (
+                                      <a href={ev.url} target="_blank" rel="noreferrer" style={{ marginLeft: 8 }}>
+                                        Open ↗
+                                      </a>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                        </>
+                      )}
+
+                      {program.certification_objectives && program.certification_objectives.length > 0 && (
+                        <form className="certification-objectives" onSubmit={(event) => void saveObjectives(event, program)} style={{ marginTop: 14 }}>
+                          <div className="certification-objectives-heading">
+                            <strong>Official Exam Objectives ({selectedObjectives.length}/{program.certification_objectives.length})</strong>
+                          </div>
+                          <fieldset>
+                            {program.certification_objectives.map((objective) => (
+                              <label key={objective}>
+                                <input
+                                  type="checkbox"
+                                  checked={selectedObjectives.includes(objective)}
+                                  disabled={saving}
+                                  onChange={(event) => setObjectiveDrafts((existing) => {
+                                    const current = existing[program.id] ?? savedObjectives;
+                                    return {
+                                      ...existing,
+                                      [program.id]: event.target.checked
+                                        ? [...current, objective]
+                                        : current.filter((item) => item !== objective),
+                                    };
+                                  })}
+                                />
+                                <span>{objective}</span>
+                              </label>
+                            ))}
+                          </fieldset>
+                          <button type="submit" className="btn-secondary btn-sm" disabled={saving || !objectivesChanged}>
+                            Save Objectives
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  </div>
                 )}
               </article>
             );
-          })}
-        </div>
+          })()}
         </div>
       )}
     </section>

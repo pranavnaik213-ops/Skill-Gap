@@ -1327,7 +1327,12 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
       return;
     }
 
-    const body = req.body as { completed_focus?: unknown; study_minutes?: unknown; evidence_item?: unknown };
+    const body = req.body as {
+      completed_focus?: unknown;
+      study_minutes?: unknown;
+      evidence_item?: unknown;
+      test_score_percent?: unknown;
+    };
     const weekPlan = program.weekly_plan?.find((week) => week.week_number === weekNumber);
     if (!Array.isArray(body.completed_focus)) {
       res.status(400).json({ error: 'Provide the completed lesson topics for this week.' });
@@ -1349,6 +1354,11 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
     if (body.study_minutes !== undefined &&
         (!Number.isInteger(body.study_minutes) || (body.study_minutes as number) < 1 || (body.study_minutes as number) > 600)) {
       res.status(400).json({ error: 'Study time must be between 1 and 600 minutes per session.' });
+      return;
+    }
+    if (body.test_score_percent !== undefined &&
+        (!Number.isInteger(body.test_score_percent) || (body.test_score_percent as number) < 0 || (body.test_score_percent as number) > 100)) {
+      res.status(400).json({ error: 'Weekly test score must be an integer from 0 to 100.' });
       return;
     }
 
@@ -1382,10 +1392,17 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
     const existingProgress = program.week_progress?.find((entry) => entry.week_number === weekNumber);
     const sameChecklist = JSON.stringify([...(existingProgress?.completed_focus ?? [])].sort()) ===
       JSON.stringify([...completedFocus as string[]].sort());
-    if (body.study_minutes === undefined && sameChecklist && !evidenceItem) {
-      res.status(400).json({ error: 'Check or uncheck a lesson topic, log study minutes, or add project evidence before saving.' });
+    if (body.study_minutes === undefined && body.test_score_percent === undefined && sameChecklist && !evidenceItem) {
+      res.status(400).json({ error: 'Check or uncheck a lesson topic, log study minutes, record a test score, or add project evidence before saving.' });
       return;
     }
+
+    const nextTestScore =
+      typeof body.test_score_percent === 'number'
+        ? body.test_score_percent
+        : existingProgress?.test_score_percent;
+    const nextTestPassed =
+      typeof nextTestScore === 'number' ? nextTestScore >= 70 : existingProgress?.test_passed;
 
     const loggedAt = new Date().toISOString();
     const updatedProgress: LearningProgramWeekProgress = {
@@ -1401,6 +1418,8 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
         ...(existingProgress?.evidence ?? []),
         ...(evidenceItem ? [evidenceItem] : []),
       ],
+      ...(typeof nextTestScore === 'number' ? { test_score_percent: nextTestScore } : {}),
+      ...(typeof nextTestPassed === 'boolean' ? { test_passed: nextTestPassed } : {}),
       updated_at: loggedAt,
     };
     const updatedProgram: LearningProgram = {

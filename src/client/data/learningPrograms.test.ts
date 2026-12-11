@@ -26,13 +26,16 @@ describe('curated learning programs', () => {
   it('distinguishes vendor certifications from provider-issued professional certificates', () => {
     const credentials = CURATED_LEARNING_PROGRAMS.filter((program) => program.credential_type);
     expect(credentials.map((program) => program.id).sort()).toEqual([
+      'freecodecamp-javascript-algorithms',
+      'freecodecamp-relational-database',
+      'freecodecamp-responsive-web-design',
       'google-cybersecurity-certificate',
       'google-data-analytics-certificate',
       'microsoft-azure-fundamentals',
       'microsoft-power-bi-data-analyst',
     ]);
     expect(credentials.filter((program) => program.credential_type === 'Vendor certification')).toHaveLength(2);
-    expect(credentials.filter((program) => program.credential_type === 'Professional certificate')).toHaveLength(2);
+    expect(credentials.filter((program) => program.credential_type === 'Professional certificate')).toHaveLength(5);
     expect(CURATED_LEARNING_PROGRAMS.find((program) => program.id === 'google-cybersecurity-certificate')?.access_note)
       .toContain('separate');
   });
