@@ -33,6 +33,7 @@ export interface OccupationRecord {
   isco_group?: string;
   alternative_labels: string[];
   essential_skills?: string[];
+  optional_skills?: string[];
   provenance: DataProvenance;
 }
 

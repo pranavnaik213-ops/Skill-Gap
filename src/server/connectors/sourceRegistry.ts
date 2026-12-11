@@ -11,7 +11,7 @@ export function buildSourceRegistry(store: SkillPathStoreData): SourceRegistryEn
       verification_required: true,
       status: 'active',
       last_checked_at: store.last_successful_updates.occupation ?? null,
-      notes: 'Uses the existing ESCO web-service endpoint. ESCO announced an API migration that will require API-key access; requests fail closed if this endpoint changes. O*NET is not connected.',
+      notes: 'Searches the live ESCO web service and falls back to the freshness-validated ESCO catalogue imported in MongoDB. O*NET is not connected.',
     },
     {
       data_category: 'Skills',
@@ -21,7 +21,7 @@ export function buildSourceRegistry(store: SkillPathStoreData): SourceRegistryEn
       verification_required: true,
       status: 'active',
       last_checked_at: store.last_successful_updates.skill ?? null,
-      notes: 'Uses the existing ESCO REST API. ESCO announced an API migration that will require API-key access; requests fail closed if this endpoint changes.',
+      notes: 'Searches the live ESCO REST API and falls back to the freshness-validated ESCO skill catalogue imported in MongoDB.',
     },
     {
       data_category: 'Job listings',

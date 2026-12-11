@@ -7,6 +7,7 @@ import { calculateDashboardMetrics } from '../pipeline/dashboardCalculator.js';
 import { validateRecordBatch } from '../pipeline/validator.js';
 import type {
   AdminOverview,
+  ApiResult,
   AnalyticsEventRecord,
   AnalyticsSummary,
   AuthUser,
@@ -18,7 +19,9 @@ import type {
   LearningProgramSkill,
   LearningProgramWeek,
   LearningProgramWeekProgress,
+  OccupationRecord,
   RoleGapAnalysis,
+  SkillRecord,
   UnavailableState,
   UserAccountRecord,
   UserActivityEvent,
@@ -100,6 +103,46 @@ function isHttpsUrl(value: string): boolean {
   }
 }
 
+function mergeCatalogResults<T extends OccupationRecord | SkillRecord>(
+  liveResult: ApiResult<T>,
+  cachedRecords: T[],
+  getCanonicalKey: (record: T) => string,
+  mergeCachedFields?: (live: T, cached: T) => T,
+): ApiResult<T> {
+  const validationOptions = {
+    getCanonicalKey,
+    getPrimaryUrl: (record: T) => record.provenance.source_url,
+  };
+  const { valid: freshCachedRecords } = validateRecordBatch(cachedRecords, validationOptions);
+  const cachedByKey = new Map(
+    freshCachedRecords.map((record) => [getCanonicalKey(record), record]),
+  );
+  const liveRecords = liveResult.ok
+    ? liveResult.data.map((record) => {
+        const cached = cachedByKey.get(getCanonicalKey(record));
+        return cached && mergeCachedFields
+          ? mergeCachedFields(record, cached)
+          : record;
+      })
+    : [];
+  const candidates = liveResult.ok
+    ? [...liveRecords, ...freshCachedRecords]
+    : freshCachedRecords;
+  const { valid } = validateRecordBatch(candidates, validationOptions);
+  if (!liveResult.ok && valid.length === 0) return liveResult;
+
+  const data = valid.slice(0, 12);
+  return {
+    ok: true,
+    data,
+    provenance_summary: {
+      total: data.length,
+      verified: data.filter((record) => record.provenance.verification_status === 'verified').length,
+      retrieved_at: new Date().toISOString(),
+    },
+  };
+}
+
 export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: typeof fetch = fetch) {
   const app = express();
   app.set('trust proxy', 1);
@@ -112,7 +155,9 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
     cors(
       allowedOrigins.length > 0
         ? { origin: allowedOrigins, credentials: false }
-        : undefined,
+        : process.env.NODE_ENV === 'production'
+          ? { origin: false }
+          : undefined,
     ),
   );
   app.use(express.json());
@@ -170,7 +215,6 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
       res.status(400).json({ ok: false, error: 'Automated spam submission rejected.' });
       return;
     }
-    await ensureDefaultAdmin(store);
     const body = req.body as {
       email?: string;
       password?: string;
@@ -194,12 +238,6 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
       return;
     }
 
-    const existingData = await store.read();
-    if (existingData.users.some((u) => u.email === email)) {
-      res.status(409).json({ ok: false, error: 'An account with this email already exists.' });
-      return;
-    }
-
     const now = new Date().toISOString();
     const newUser: UserAccountRecord = {
       id: crypto.randomUUID(),
@@ -215,10 +253,21 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
       password_hash: hashPassword(password),
     };
 
-    await store.update((curr) => ({
-      ...curr,
-      users: [newUser, ...curr.users],
-    }));
+    let duplicateEmail = false;
+    await store.update((curr) => {
+      if (curr.users.some((u) => u.email === email)) {
+        duplicateEmail = true;
+        return curr;
+      }
+      return {
+        ...curr,
+        users: [newUser, ...curr.users],
+      };
+    });
+    if (duplicateEmail) {
+      res.status(409).json({ ok: false, error: 'An account with this email already exists.' });
+      return;
+    }
 
     const session = await createSession(store, newUser.id);
     await recordAuditLog(store, {
@@ -241,7 +290,6 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
       res.status(400).json({ ok: false, error: 'Automated spam submission rejected.' });
       return;
     }
-    await ensureDefaultAdmin(store);
     const body = req.body as { email?: string; password?: string };
     const email = typeof body.email === 'string' ? normalizeEmail(body.email) : '';
     const password = typeof body.password === 'string' ? body.password : '';
@@ -458,11 +506,10 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
   app.get('/api/occupations', async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q : '';
     const data = await store.read();
-    const result = await searchEscoOccupations(
-      q,
-      data.last_successful_updates.occupation ?? null,
-      fetchFn,
-    );
+    const [result, cachedRecords] = await Promise.all([
+      searchEscoOccupations(q, data.last_successful_updates.occupation ?? null, fetchFn),
+      store.searchOccupationCatalog?.(q) ?? Promise.resolve([]),
+    ]);
 
     if (result.ok && result.data.length > 0) {
       await store.update((curr) => ({
@@ -474,17 +521,29 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
       }));
     }
 
-    res.json(result);
+    res.json(mergeCatalogResults(
+      result,
+      cachedRecords,
+      (record) => record.uri,
+      (live, cached) => ({
+        ...live,
+        essential_skills: live.essential_skills?.length
+          ? live.essential_skills
+          : cached.essential_skills,
+        optional_skills: live.optional_skills?.length
+          ? live.optional_skills
+          : cached.optional_skills,
+      }),
+    ));
   });
 
   app.get('/api/skills', async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q : '';
     const data = await store.read();
-    const result = await searchEscoSkills(
-      q,
-      data.last_successful_updates.skill ?? null,
-      fetchFn,
-    );
+    const [result, cachedRecords] = await Promise.all([
+      searchEscoSkills(q, data.last_successful_updates.skill ?? null, fetchFn),
+      store.searchSkillCatalog?.(q) ?? Promise.resolve([]),
+    ]);
 
     if (result.ok && result.data.length > 0) {
       await store.update((curr) => ({
@@ -496,7 +555,7 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
       }));
     }
 
-    res.json(result);
+    res.json(mergeCatalogResults(result, cachedRecords, (record) => record.uri));
   });
 
   app.get('/api/github', async (req, res) => {

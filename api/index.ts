@@ -41,15 +41,16 @@ export default async function handler(
     app(req, res);
   } catch (error) {
     appPromise = null;
+    console.error(
+      'SkillPath serverless initialization failed:',
+      error instanceof Error ? error.name : 'Unknown error',
+    );
     res.statusCode = 503;
     res.setHeader('Content-Type', 'application/json');
     res.end(
       JSON.stringify({
         ok: false,
-        error:
-          error instanceof Error
-            ? error.message
-            : 'Backend database connection is unavailable.',
+        error: 'Backend database connection is unavailable.',
       }),
     );
   }

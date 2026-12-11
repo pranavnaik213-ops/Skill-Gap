@@ -9,11 +9,6 @@ import type {
 } from '../shared/types.js';
 import type { SkillPathStore } from './store.js';
 
-export const DEFAULT_ADMIN_EMAIL =
-  process.env.SKILLPATH_ADMIN_EMAIL?.trim().toLowerCase() || 'admin@skillpath.local';
-export const DEFAULT_ADMIN_PASSWORD =
-  process.env.SKILLPATH_ADMIN_PASSWORD || 'Admin@SkillPath2026';
-
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_AUDIT_LOGS = 200;
 
@@ -53,14 +48,20 @@ export async function ensureDefaultAdmin(store: SkillPathStore): Promise<void> {
   const hasAdmin = data.users.some((u) => u.role === 'admin');
   if (hasAdmin) return;
 
-  if (process.env.NODE_ENV === 'production' && !process.env.SKILLPATH_ADMIN_PASSWORD) {
-    return;
+  const email = normalizeEmail(process.env.SKILLPATH_ADMIN_EMAIL ?? '');
+  const password = process.env.SKILLPATH_ADMIN_PASSWORD;
+  if (!email && !password) return;
+  if (!email || !password) {
+    throw new Error('Both SKILLPATH_ADMIN_EMAIL and SKILLPATH_ADMIN_PASSWORD are required to bootstrap an administrator.');
+  }
+  if (!isValidEmail(email)) {
+    throw new Error('SKILLPATH_ADMIN_EMAIL must be a valid email address.');
   }
 
   const now = new Date().toISOString();
   const adminAccount: UserAccountRecord = {
     id: crypto.randomUUID(),
-    email: DEFAULT_ADMIN_EMAIL,
+    email,
     display_name: 'SkillPath Administrator',
     role: 'admin',
     status: 'active',
@@ -69,7 +70,7 @@ export async function ensureDefaultAdmin(store: SkillPathStore): Promise<void> {
     created_at: now,
     updated_at: now,
     last_login_at: null,
-    password_hash: hashPassword(DEFAULT_ADMIN_PASSWORD),
+    password_hash: hashPassword(password),
   };
 
   await store.update((curr) => {

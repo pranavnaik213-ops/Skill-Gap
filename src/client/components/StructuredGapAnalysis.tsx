@@ -364,7 +364,25 @@ export function StructuredGapAnalysis({ token, onRequestAuth }: StructuredGapAna
                   onClick={() => {
                     setRoleTitle(occ.title);
                     setSourceName(occ.provenance.source_name);
-                    setSourceUrl(occ.uri);
+                    setSourceUrl(occ.provenance.source_url);
+                    const essentialSkills = occ.essential_skills ?? [];
+                    if (essentialSkills.length > 0) {
+                      setSkills(essentialSkills.map((name, index) =>
+                        createSkill({
+                          name,
+                          source_name: occ.provenance.source_name,
+                          source_url: occ.provenance.source_url,
+                          priority: index < 3 ? 'critical' : 'important',
+                        }),
+                      ));
+                      const optionalCount = occ.optional_skills?.length ?? 0;
+                      setStatusMessage(
+                        `Loaded ${essentialSkills.length} source-provided essential skills for ${occ.title}` +
+                        (optionalCount > 0 ? `; ESCO also lists ${optionalCount} optional skills.` : '.'),
+                      );
+                    } else {
+                      setStatusMessage(`Selected ${occ.title}. Add or search for the skills required for this role.`);
+                    }
                   }}
                 >
                   Use role: {occ.title}

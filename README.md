@@ -45,16 +45,18 @@ SkillPath is a **React.js + Node.js (Express) + MongoDB** full-stack web applica
 ## 4. Running Locally
 
 ### Prerequisites
-- Node.js 20+
-- MongoDB running locally (`mongodb://localhost:27017/`) or a MongoDB Atlas connection string
+- Node.js 20.6+
+- A MongoDB Atlas connection string for the existing `skillpath` database
 
 ### Setup & Commands
 
 ```bash
 npm install
-cp .env.example .env   # Configure MONGODB_URI, SKILLPATH_ADMIN_EMAIL, SKILLPATH_ADMIN_PASSWORD
+cp .env.example .env.local   # Configure MONGODB_URI, SKILLPATH_ADMIN_EMAIL, SKILLPATH_ADMIN_PASSWORD
 npm run dev            # Runs Vite frontend (5173) + Express API (3001)
 ```
+
+The backend explicitly loads `.env.local` and requires `MONGODB_URI`; it will not silently connect to a local MongoDB instance. Leave `VITE_API_BASE_URL` empty for the local Vite proxy and same-origin Vercel API. No default administrator is created; set both admin variables to bootstrap one.
 
 ### Verification
 
@@ -82,4 +84,7 @@ The Express server automatically serves the built React app (`dist/client`) with
 1. Deploy the backend to Render/Railway (`npm start`).
 2. Deploy the frontend to **Vercel** using `vercel.json`:
    - Set `VITE_API_BASE_URL` to your deployed backend URL (e.g., `https://your-api.onrender.com`).
-   - Set `CORS_ORIGIN` on the backend to your Vercel frontend URL.
+   - Set `CORS_ORIGIN` on the backend to the exact Vercel frontend origin. Production cross-origin requests are denied when this allowlist is empty.
+   - Set `MONGODB_URI`, `MONGODB_DATABASE=skillpath`, `SKILLPATH_ADMIN_EMAIL`, and `SKILLPATH_ADMIN_PASSWORD` on the backend.
+
+For a single-origin Vercel deployment, `api/index.ts` provides the API function and the Vercel rewrite forwards `/api/*` requests to it. Configure the same MongoDB and administrator variables in Vercel; leave `VITE_API_BASE_URL` empty so the browser uses the same-origin `/api` routes. `MONGODB_DATABASE` is restricted to `skillpath` to prevent accidentally creating a second database.

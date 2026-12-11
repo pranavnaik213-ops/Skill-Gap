@@ -6,9 +6,9 @@
   "type": "module",
   "scripts": {
     "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
-    "dev:server": "tsx watch src/server/index.ts",
+    "dev:server": "tsx watch --env-file=.env.local src/server/index.ts",
     "dev:client": "vite",
-    "build": "npm run typecheck && vite build && tsc -p tsconfig.server.json",
+    "build": "npm run typecheck && node -e \"process.env.NODE_ENV='production'; import('vite').then(({build})=>build())\" && tsc -p tsconfig.server.json",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
     "test": "vitest run --reporter=verbose",
     "start": "node dist/server/server/index.js"

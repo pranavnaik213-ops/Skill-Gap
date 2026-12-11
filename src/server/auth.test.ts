@@ -6,19 +6,23 @@ import path from 'node:path';
 import type express from 'express';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type {
+  ApiResult,
   AdminOverview,
   AnalyticsSummary,
   AuthUser,
   DashboardMetrics,
+  OccupationRecord,
+  SkillRecord,
 } from '../shared/types.js';
 import { createApp } from './app.js';
 import {
-  DEFAULT_ADMIN_EMAIL,
-  DEFAULT_ADMIN_PASSWORD,
   hashPassword,
   verifyPassword,
 } from './auth.js';
-import { JsonStore } from './store.js';
+import { JsonStore, type SkillPathStore } from './store.js';
+
+const TEST_ADMIN_EMAIL = 'auth-admin@example.com';
+const TEST_ADMIN_PASSWORD = 'TestOnly-Admin-Password-2026!';
 
 interface TestResponse<T = unknown> {
   status: number;
@@ -93,12 +97,37 @@ async function requestApp<T = unknown>(
   });
 }
 
+async function loginTestAdmin(app: express.Express): Promise<TestResponse<{ ok: boolean; token: string; user: AuthUser }>> {
+  const previousEmail = process.env.SKILLPATH_ADMIN_EMAIL;
+  const previousPassword = process.env.SKILLPATH_ADMIN_PASSWORD;
+  process.env.SKILLPATH_ADMIN_EMAIL = TEST_ADMIN_EMAIL;
+  process.env.SKILLPATH_ADMIN_PASSWORD = TEST_ADMIN_PASSWORD;
+  try {
+    return await requestApp(app, {
+      method: 'POST',
+      path: '/api/auth/admin/login',
+      body: { email: TEST_ADMIN_EMAIL, password: TEST_ADMIN_PASSWORD },
+    });
+  } finally {
+    if (previousEmail === undefined) delete process.env.SKILLPATH_ADMIN_EMAIL;
+    else process.env.SKILLPATH_ADMIN_EMAIL = previousEmail;
+    if (previousPassword === undefined) delete process.env.SKILLPATH_ADMIN_PASSWORD;
+    else process.env.SKILLPATH_ADMIN_PASSWORD = previousPassword;
+  }
+}
+
 describe('Authentication & Admin Portal', () => {
   let tmpDir: string;
   let store: JsonStore;
   let app: express.Express;
+  let originalAdminEmail: string | undefined;
+  let originalAdminPassword: string | undefined;
 
   beforeEach(async () => {
+    originalAdminEmail = process.env.SKILLPATH_ADMIN_EMAIL;
+    originalAdminPassword = process.env.SKILLPATH_ADMIN_PASSWORD;
+    delete process.env.SKILLPATH_ADMIN_EMAIL;
+    delete process.env.SKILLPATH_ADMIN_PASSWORD;
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'skillpath-auth-test-'));
     store = new JsonStore(path.join(tmpDir, 'store.json'));
     app = createApp(store);
@@ -106,6 +135,10 @@ describe('Authentication & Admin Portal', () => {
 
   afterEach(async () => {
     await fs.rm(tmpDir, { recursive: true, force: true });
+    if (originalAdminEmail === undefined) delete process.env.SKILLPATH_ADMIN_EMAIL;
+    else process.env.SKILLPATH_ADMIN_EMAIL = originalAdminEmail;
+    if (originalAdminPassword === undefined) delete process.env.SKILLPATH_ADMIN_PASSWORD;
+    else process.env.SKILLPATH_ADMIN_PASSWORD = originalAdminPassword;
   });
 
   it('hashes and verifies passwords with scrypt + timingSafeEqual', () => {
@@ -113,6 +146,22 @@ describe('Authentication & Admin Portal', () => {
     expect(hash).toContain(':');
     expect(verifyPassword('SuperSecret123!', hash)).toBe(true);
     expect(verifyPassword('WrongPassword', hash)).toBe(false);
+  });
+
+  it('does not create an implicit default administrator for member registration', async () => {
+    const registration = await requestApp(app, {
+      method: 'POST',
+      path: '/api/auth/register',
+      body: {
+        email: 'member@example.com',
+        password: 'Password123!',
+        display_name: 'Member',
+      },
+    });
+    expect(registration.status).toBe(201);
+    const state = await store.read();
+    expect(state.users).toHaveLength(1);
+    expect(state.users.some((user) => user.role === 'admin')).toBe(false);
   });
 
   it('registers a new member, rejects duplicates, and logs in', async () => {
@@ -186,6 +235,22 @@ describe('Authentication & Admin Portal', () => {
       headers: { Authorization: `Bearer ${goodLogin.json.token}` },
     });
     expect(meAfterLogout.status).toBe(401);
+  });
+
+  it('prevents simultaneous registrations from creating duplicate email accounts', async () => {
+    const body = {
+      email: 'concurrent@example.com',
+      password: 'Password123!',
+      display_name: 'Concurrent Learner',
+    };
+    const responses = await Promise.all([
+      requestApp(app, { method: 'POST', path: '/api/auth/register', body }),
+      requestApp(app, { method: 'POST', path: '/api/auth/register', body }),
+    ]);
+
+    expect(responses.map((response) => response.status).sort()).toEqual([201, 409]);
+    const savedUsers = (await store.read()).users.filter((user) => user.email === body.email);
+    expect(savedUsers).toHaveLength(1);
   });
 
   it('keeps learning programs private and records complete weekly assessments in order', async () => {
@@ -561,15 +626,8 @@ describe('Authentication & Admin Portal', () => {
     });
     expect(forbiddenAdmin.status).toBe(403);
 
-    // Seeded default admin can sign in via /api/auth/admin/login
-    const adminLogin = await requestApp<{ ok: boolean; token: string; user: AuthUser }>(app, {
-      method: 'POST',
-      path: '/api/auth/admin/login',
-      body: {
-        email: DEFAULT_ADMIN_EMAIL,
-        password: DEFAULT_ADMIN_PASSWORD,
-      },
-    });
+    expect((await store.read()).users.some((user) => user.role === 'admin')).toBe(false);
+    const adminLogin = await loginTestAdmin(app);
     expect(adminLogin.status).toBe(200);
     expect(adminLogin.json.user.role).toBe('admin');
 
@@ -759,14 +817,7 @@ describe('Authentication & Admin Portal', () => {
     });
     expect(analyticsRes.status).toBe(201);
 
-    const adminLogin = await requestApp<{ token: string }>(app, {
-      method: 'POST',
-      path: '/api/auth/admin/login',
-      body: {
-        email: DEFAULT_ADMIN_EMAIL,
-        password: DEFAULT_ADMIN_PASSWORD,
-      },
-    });
+    const adminLogin = await loginTestAdmin(app);
 
     const summaryRes = await requestApp<{ ok: boolean; summary: AnalyticsSummary }>(app, {
       method: 'GET',
@@ -838,6 +889,137 @@ describe('Authentication & Admin Portal', () => {
     expect(res.status).toBe(200);
     expect(res.json.status).toBe('ok');
     expect(res.json.database).toEqual({ backend: 'json', connected: true });
+  });
+
+  it('uses freshness-validated cached catalogue results when ESCO is unavailable', async () => {
+    const retrievedAt = new Date().toISOString();
+    const occupation: OccupationRecord = {
+      id: 'http://data.europa.eu/esco/occupation/test',
+      uri: 'http://data.europa.eu/esco/occupation/test',
+      title: 'Software developer',
+      description: 'Develops software.',
+      alternative_labels: [],
+      essential_skills: ['analyse software specifications'],
+      optional_skills: ['write tests'],
+      provenance: {
+        source_name: 'ESCO',
+        source_url: 'https://data.europa.eu/esco/occupation/test',
+        retrieved_at: retrievedAt,
+        last_verified_at: retrievedAt,
+        data_category: 'occupation',
+        region: 'EU',
+        license_or_usage: 'ESCO classification data.',
+        verification_status: 'verified',
+      },
+    };
+    const skill: SkillRecord = {
+      id: 'http://data.europa.eu/esco/skill/test',
+      uri: 'http://data.europa.eu/esco/skill/test',
+      title: 'analyse software specifications',
+      description: 'Analyze requirements.',
+      provenance: {
+        ...occupation.provenance,
+        source_url: 'https://data.europa.eu/esco/skill/test',
+        data_category: 'skill',
+      },
+    };
+    const catalogStore: SkillPathStore = Object.assign(
+      new JsonStore(path.join(tmpDir, 'catalog-store.json')),
+      {
+        searchOccupationCatalog: async () => [occupation],
+        searchSkillCatalog: async () => [skill],
+      },
+    );
+    const escoUnavailable: typeof fetch = async () =>
+      new Response('Service Unavailable', { status: 503, statusText: 'Service Unavailable' });
+    const catalogApp = createApp(catalogStore, escoUnavailable);
+
+    const occupationResponse = await requestApp<ApiResult<OccupationRecord>>(catalogApp, {
+      method: 'GET',
+      path: '/api/occupations?q=software',
+    });
+    expect(occupationResponse.status).toBe(200);
+    expect(occupationResponse.json.ok).toBe(true);
+    if (occupationResponse.json.ok) {
+      expect(occupationResponse.json.data[0]?.title).toBe('Software developer');
+      expect(occupationResponse.json.data[0]?.essential_skills).toEqual([
+        'analyse software specifications',
+      ]);
+      expect(occupationResponse.json.data[0]?.optional_skills).toEqual(['write tests']);
+    }
+
+    const skillResponse = await requestApp<ApiResult<SkillRecord>>(catalogApp, {
+      method: 'GET',
+      path: '/api/skills?q=software',
+    });
+    expect(skillResponse.status).toBe(200);
+    expect(skillResponse.json.ok).toBe(true);
+    if (skillResponse.json.ok) {
+      expect(skillResponse.json.data[0]?.title).toBe('analyse software specifications');
+    }
+
+    const escoAvailable: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          _embedded: {
+            results: [{
+              uri: occupation.uri,
+              title: occupation.title,
+              description: { en: { literal: occupation.description } },
+              _links: { self: { href: occupation.provenance.source_url } },
+            }],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    const liveApp = createApp(catalogStore, escoAvailable);
+    const liveResponse = await requestApp<ApiResult<OccupationRecord>>(liveApp, {
+      method: 'GET',
+      path: '/api/occupations?q=software',
+    });
+    expect(liveResponse.json.ok).toBe(true);
+    if (liveResponse.json.ok) {
+      expect(liveResponse.json.data[0]?.essential_skills).toEqual([
+        'analyse software specifications',
+      ]);
+      expect(liveResponse.json.data[0]?.optional_skills).toEqual(['write tests']);
+    }
+  });
+
+  it('restricts production cross-origin requests to the configured allowlist', async () => {
+    const previousNodeEnv = process.env.NODE_ENV;
+    const previousCorsOrigin = process.env.CORS_ORIGIN;
+    try {
+      process.env.NODE_ENV = 'production';
+      delete process.env.CORS_ORIGIN;
+      app = createApp(store);
+      const defaultResponse = await requestApp(app, {
+        method: 'GET',
+        path: '/api/health',
+        headers: { Origin: 'https://untrusted.example' },
+      });
+      expect(defaultResponse.headers['access-control-allow-origin']).toBeUndefined();
+
+      process.env.CORS_ORIGIN = 'https://app.example';
+      app = createApp(store);
+      const allowedResponse = await requestApp(app, {
+        method: 'GET',
+        path: '/api/health',
+        headers: { Origin: 'https://app.example' },
+      });
+      const rejectedResponse = await requestApp(app, {
+        method: 'GET',
+        path: '/api/health',
+        headers: { Origin: 'https://untrusted.example' },
+      });
+      expect(allowedResponse.headers['access-control-allow-origin']).toBe('https://app.example');
+      expect(rejectedResponse.headers['access-control-allow-origin']).toBeUndefined();
+    } finally {
+      if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previousNodeEnv;
+      if (previousCorsOrigin === undefined) delete process.env.CORS_ORIGIN;
+      else process.env.CORS_ORIGIN = previousCorsOrigin;
+    }
   });
 
   it('persists and isolates structured 8-section role gap analyses per user', async () => {
