@@ -54,7 +54,7 @@ export async function ensureDefaultAdmin(store: SkillPathStore): Promise<void> {
   if (hasAdmin) return;
 
   if (process.env.NODE_ENV === 'production' && !process.env.SKILLPATH_ADMIN_PASSWORD) {
-    throw new Error('SKILLPATH_ADMIN_PASSWORD must be set in production to seed the initial admin.');
+    return;
   }
 
   const now = new Date().toISOString();

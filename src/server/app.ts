@@ -341,6 +341,19 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
     }
 
     const data = await store.read();
+    if (
+      process.env.NODE_ENV === 'production' &&
+      !process.env.SKILLPATH_ADMIN_PASSWORD &&
+      !data.users.some((u) => u.role === 'admin')
+    ) {
+      res.status(503).json({
+        ok: false,
+        error:
+          'Administrator account is not configured on this server. Set SKILLPATH_ADMIN_PASSWORD in environment variables.',
+      });
+      return;
+    }
+
     const user = data.users.find((u) => u.email === email);
 
     if (!user || !verifyPassword(password, user.password_hash)) {
@@ -1925,6 +1938,28 @@ export function createApp(store: SkillPathStore = new JsonStore(), fetchFn: type
       res.sendFile(clientIndexHtml);
     });
   }
+
+  app.use(
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction,
+    ) => {
+      const status =
+        typeof err === 'object' &&
+        err !== null &&
+        'status' in err &&
+        typeof (err as { status?: unknown }).status === 'number'
+          ? (err as { status: number }).status
+          : 500;
+      const message =
+        err instanceof Error && status < 500
+          ? err.message
+          : 'An unexpected server error occurred.';
+      res.status(status).json({ ok: false, error: message });
+    },
+  );
 
   return app;
 }
