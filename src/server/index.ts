@@ -1,5 +1,14 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { createApp, verifyStoredResources } from './app.js';
 import { MongoStore } from './store.js';
+
+for (const envFile of ['.env.local', '.env']) {
+  const fullPath = path.resolve(process.cwd(), envFile);
+  if (fs.existsSync(fullPath) && typeof process.loadEnvFile === 'function') {
+    process.loadEnvFile(fullPath);
+  }
+}
 
 const PORT = Number(process.env.PORT ?? 3001);
 
