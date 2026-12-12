@@ -973,29 +973,31 @@ export function SkillGapAnalyzer({
             </div>
           </div>
 
-          <div className="plan-selector-bar" role="tablist" aria-label="Select learning plan">
-            {programs.map((item) => {
-              const isSelected = (selectedProgramId ?? programs[0]?.id) === item.id;
-              const pct = Math.round((item.assessments.length / item.duration_weeks) * 100);
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  className={`plan-selector-pill ${isSelected ? 'active' : ''}`}
-                  onClick={() => {
-                    setSelectedProgramId(item.id);
-                    setPreviewWeekNumber(null);
-                    setOpenAssessmentId(null);
-                  }}
-                >
-                  <strong>{item.title}</strong>
-                  <span>{item.target_role} · {pct}%</span>
-                </button>
-              );
-            })}
-          </div>
+          {programs.length > 1 && (
+            <div className="plan-selector-bar" role="tablist" aria-label="Select learning plan">
+              {programs.map((item) => {
+                const isSelected = (selectedProgramId ?? programs[0]?.id) === item.id;
+                const pct = Math.round((item.assessments.length / item.duration_weeks) * 100);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    className={`plan-selector-pill ${isSelected ? 'active' : ''}`}
+                    onClick={() => {
+                      setSelectedProgramId(item.id);
+                      setPreviewWeekNumber(null);
+                      setOpenAssessmentId(null);
+                    }}
+                  >
+                    <strong>{item.title}</strong>
+                    <span>{item.target_role} · {pct}%</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {(() => {
             const program = programs.find((p) => p.id === selectedProgramId) ?? programs[0];
@@ -1185,39 +1187,56 @@ export function SkillGapAnalyzer({
                           <span className="weekly-time-total">{activeWeekMinutes} min logged this week</span>
                         </div>
 
-                        {/* 1. Video Lecture, Study Notes & Useful Material */}
-                        <div className="study-materials-grid">
-                          <div className="material-box">
-                            <strong>1. Video Lecture &amp; Lesson</strong>
-                            <p className="muted" style={{ margin: '4px 0 8px' }}>{activeGuide.videoLabel}</p>
+                        {/* 1. Lesson Video & Topics */}
+                        <div className="material-box" style={{ marginBottom: 12 }}>
+                          <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                            <div>
+                              <strong>Video Lecture &amp; Topics</strong>
+                              <p className="muted" style={{ margin: '2px 0 0', fontSize: '0.84rem' }}>{activeGuide.videoLabel}</p>
+                            </div>
                             <a href={activeGuide.videoUrl} target="_blank" rel="noreferrer" className="btn-primary btn-sm">
-                              Watch on YouTube ↗
+                              Watch Lecture ↗
                             </a>
                           </div>
-                          <div className="material-box">
-                            <strong>2. Study Notes</strong>
-                            <ul>
-                              {activeGuide.notes.map((note) => <li key={note}>{note}</li>)}
-                            </ul>
-                          </div>
-                          <div className="material-box">
-                            <strong>3. Useful Material</strong>
-                            <ul>
-                              {activeGuide.usefulMaterials.map((mat) => (
-                                <li key={mat.url}>
-                                  <a href={mat.url} target="_blank" rel="noreferrer">{mat.label} ↗</a>
-                                </li>
+                          {activeWeekPlan && activeWeekPlan.focus.length > 0 && (
+                            <div className="topic-check-grid" style={{ marginTop: 8 }}>
+                              {activeWeekPlan.focus.map((topic) => (
+                                <div key={topic} className="topic-check-item">
+                                  <span>• {topic}</span>
+                                </div>
                               ))}
-                            </ul>
-                          </div>
+                            </div>
+                          )}
                         </div>
+
+                        <details className="optional-evidence-drawer" style={{ marginBottom: 12 }}>
+                          <summary>Study notes &amp; useful references ({activeGuide.notes.length} notes · {activeGuide.usefulMaterials.length} links)</summary>
+                          <div className="study-materials-grid" style={{ marginTop: 10 }}>
+                            <div className="material-box">
+                              <strong>Study Notes</strong>
+                              <ul>
+                                {activeGuide.notes.map((note) => <li key={note}>{note}</li>)}
+                              </ul>
+                            </div>
+                            <div className="material-box">
+                              <strong>Useful Material</strong>
+                              <ul>
+                                {activeGuide.usefulMaterials.map((mat) => (
+                                  <li key={mat.url}>
+                                    <a href={mat.url} target="_blank" rel="noreferrer">{mat.label} ↗</a>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          </div>
+                        </details>
 
                         {/* 2. Automatic Live Study Timer */}
                         <div className="study-timer-bar">
                           <div>
                             <strong>Study Timer</strong>
                             <p className="muted" style={{ margin: 0 }}>
-                              Click Start Studying — your study minutes are calculated automatically.
+                              Start the timer while studying to log minutes automatically.
                             </p>
                           </div>
                           <div className="row" style={{ alignItems: 'center' }}>
@@ -1258,29 +1277,12 @@ export function SkillGapAnalyzer({
                           </div>
                         </div>
 
-                        {/* Topics Covered This Week (clean summary) & Optional Evidence */}
+                        {/* Optional Evidence & Notes */}
                         <form
                           className="weekly-learning-checklist"
-                          style={{ border: 'none', padding: 0, background: 'transparent', marginTop: 14 }}
+                          style={{ border: 'none', padding: 0, background: 'transparent', marginTop: 10 }}
                           onSubmit={(event) => void submitWeekProgress(event, program, nextWeek)}
                         >
-                          {activeWeekPlan && (
-                            <div className="topics-card">
-                              <div className="topics-card-header">
-                                <strong>Topics Covered This Week</strong>
-                                <span className="topics-count-pill">
-                                  {activeWeekPlan.focus.length} topics
-                                </span>
-                              </div>
-                              <div className="topic-check-grid">
-                                {activeWeekPlan.focus.map((topic) => (
-                                  <div key={topic} className="topic-check-item">
-                                    <span>• {topic}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
 
                           <details className="optional-evidence-drawer">
                             <summary>Add project link or study note (optional)</summary>
