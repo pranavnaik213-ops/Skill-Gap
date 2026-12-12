@@ -812,43 +812,111 @@ export function SkillGapAnalyzer({
             </div>
           )}
           <div className="program-skills-heading">
-            <div><h4>Set your starting point</h4><p className="muted">The baseline is yours to assess. Select a current level and a goal for every skill.</p></div>
-            <button type="button" className="btn-secondary btn-sm" disabled={skillDrafts.length >= 20} onClick={() => setSkillDrafts((existing) => [...existing, { name: '', starting_level: '', target_level: '' }])}>
-              Add skill
-            </button>
+            <div>
+              <h4>Set your starting point</h4>
+              <p className="muted">Choose your current level and target goal for each skill.</p>
+            </div>
+            <div className="row">
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={() =>
+                  setSkillDrafts((existing) =>
+                    existing.map((s) => ({ ...s, starting_level: '0', target_level: '2' })),
+                  )
+                }
+              >
+                Quick fill: 0 → 2
+              </button>
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={() =>
+                  setSkillDrafts((existing) =>
+                    existing.map((s) => ({ ...s, starting_level: '1', target_level: '3' })),
+                  )
+                }
+              >
+                Quick fill: 1 → 3
+              </button>
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                disabled={skillDrafts.length >= 20}
+                onClick={() => setSkillDrafts((existing) => [...existing, { name: '', starting_level: '', target_level: '' }])}
+              >
+                + Add skill
+              </button>
+            </div>
           </div>
-          <div className="program-skill-drafts">
-            {skillDrafts.map((skill, index) => (
-              <div className="program-skill-draft" key={index}>
-                <label className="field-group skill-name-field">
-                  Skill
-                  <input value={skill.name} onChange={(event) => updateSkill(index, 'name', event.target.value)} maxLength={80} required placeholder="e.g. JavaScript" />
-                </label>
-                <label className="field-group">
-                  Starting level
-                  <select value={skill.starting_level} onChange={(event) => {
-                    const level = event.target.value;
-                    updateSkill(index, 'starting_level', level);
-                    if (skill.target_level && Number(skill.target_level) < Number(level)) {
-                      updateSkill(index, 'target_level', '');
-                    }
-                  }} required>
-                    <option value="">Select</option>
-                    {LEVEL_LABELS.map((label, level) => <option key={label} value={level}>{level} · {label}</option>)}
-                  </select>
-                </label>
-                <label className="field-group">
-                  Target level
-                  <select value={skill.target_level} onChange={(event) => updateSkill(index, 'target_level', event.target.value)} required>
-                    <option value="">Select</option>
-                    {LEVEL_LABELS.slice(1).map((label, index) => index + 1 >= Number(skill.starting_level) && <option key={label} value={index + 1}>{index + 1} · {label}</option>)}
-                  </select>
-                </label>
-                {skillDrafts.length > 1 && (
-                  <button type="button" className="btn-ghost remove-skill-button" aria-label={`Remove skill ${index + 1}`} onClick={() => setSkillDrafts((existing) => existing.filter((_, i) => i !== index))}>Remove</button>
-                )}
-              </div>
-            ))}
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Skill</th>
+                  <th>Starting Level</th>
+                  <th>Target Level</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {skillDrafts.map((skill, index) => (
+                  <tr key={index}>
+                    <td>
+                      <input
+                        aria-label={`Skill ${index + 1}`}
+                        value={skill.name}
+                        onChange={(event) => updateSkill(index, 'name', event.target.value)}
+                        maxLength={80}
+                        required
+                        placeholder="e.g. JavaScript"
+                        style={{ width: '100%', padding: '7px 10px', borderRadius: 8, border: '1px solid var(--border)' }}
+                      />
+                    </td>
+                    <td>
+                      <select
+                        aria-label={`Starting level for skill ${index + 1}`}
+                        value={skill.starting_level}
+                        onChange={(event) => {
+                          const level = event.target.value;
+                          updateSkill(index, 'starting_level', level);
+                          if (skill.target_level && Number(skill.target_level) < Number(level)) {
+                            updateSkill(index, 'target_level', '');
+                          }
+                        }}
+                        required
+                      >
+                        <option value="">Select</option>
+                        {LEVEL_LABELS.map((label, level) => <option key={label} value={level}>{level} · {label}</option>)}
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        aria-label={`Target level for skill ${index + 1}`}
+                        value={skill.target_level}
+                        onChange={(event) => updateSkill(index, 'target_level', event.target.value)}
+                        required
+                      >
+                        <option value="">Select</option>
+                        {LEVEL_LABELS.slice(1).map((label, idx) => idx + 1 >= Number(skill.starting_level) && <option key={label} value={idx + 1}>{idx + 1} · {label}</option>)}
+                      </select>
+                    </td>
+                    <td>
+                      {skillDrafts.length > 1 && (
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          aria-label={`Remove skill ${index + 1}`}
+                          onClick={() => setSkillDrafts((existing) => existing.filter((_, i) => i !== index))}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
           <div className="program-form-actions">
             <button type="button" className="btn-secondary" onClick={() => setShowCreateForm(false)}>Cancel</button>
