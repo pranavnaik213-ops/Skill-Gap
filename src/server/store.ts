@@ -486,7 +486,10 @@ export class MongoStore implements SkillPathStore {
           },
           { upsert: !currentDocument },
         );
-        if (result.matchedCount === 1 || result.upsertedCount === 1) return next;
+        if (result.matchedCount === 1 || result.upsertedCount === 1) {
+          await this.syncUserCollections(next);
+          return next;
+        }
       } catch (error) {
         if (!(error instanceof MongoServerError) || error.code !== 11000) throw error;
       }
@@ -499,9 +502,92 @@ export class MongoStore implements SkillPathStore {
     return this.collection;
   }
 
+  private async syncCollection(
+    collectionName: string,
+    docs: Array<{ _id: string } & Record<string, unknown>>,
+  ): Promise<void> {
+    const col = this.client
+      .db(this.databaseName)
+      .collection<{ _id: string } & Record<string, unknown>>(collectionName);
+    if (docs.length > 0) {
+      await col.bulkWrite(
+        docs.map((doc) => ({
+          replaceOne: {
+            filter: { _id: doc._id },
+            replacement: doc,
+            upsert: true,
+          },
+        })),
+        { ordered: false },
+      );
+    }
+    const ids = docs.map((doc) => doc._id);
+    await col.deleteMany(ids.length > 0 ? { _id: { $nin: ids } } : {});
+  }
+
+  private async syncUserCollections(state: SkillPathStoreData): Promise<void> {
+    const weeklyTaskDocs: Array<{ _id: string } & Record<string, unknown>> = [];
+    for (const program of state.learning_programs) {
+      const weekNumbers = new Set<number>([
+        ...(program.weekly_plan ?? []).map((w) => w.week_number),
+        ...(program.week_progress ?? []).map((w) => w.week_number),
+        ...(program.assessments ?? []).map((a) => a.week_number),
+      ]);
+      for (const weekNumber of weekNumbers) {
+        const plan = program.weekly_plan?.find((w) => w.week_number === weekNumber);
+        const progress = program.week_progress?.find((w) => w.week_number === weekNumber);
+        const assessment = program.assessments?.find((a) => a.week_number === weekNumber);
+        weeklyTaskDocs.push({
+          _id: `${program.id}:w${weekNumber}`,
+          user_id: program.user_id,
+          program_id: program.id,
+          program_title: program.title,
+          target_role: program.target_role,
+          week_number: weekNumber,
+          title: plan?.title ?? `Week ${weekNumber}`,
+          focus: plan?.focus ?? [],
+          completed_focus: progress?.completed_focus ?? [],
+          study_sessions: progress?.study_sessions ?? [],
+          test_score_percent: progress?.test_score_percent ?? null,
+          test_passed: progress?.test_passed ?? false,
+          assessment_completed_at: assessment?.assessed_at ?? null,
+          updated_at: progress?.updated_at ?? program.created_at,
+        });
+      }
+    }
+
+    await Promise.all([
+      this.syncCollection(
+        'accounts',
+        state.users.map((user) => ({ _id: user.id, ...user })),
+      ),
+      this.syncCollection(
+        'accountsessions',
+        state.sessions.map((session) => ({
+          _id: session.token,
+          tokenHash: session.token,
+          ...session,
+        })),
+      ),
+      this.syncCollection(
+        'roadmaps',
+        state.learning_programs.map((program) => ({ _id: program.id, ...program })),
+      ),
+      this.syncCollection(
+        'userassessments',
+        state.gap_analyses.map((analysis) => ({ _id: analysis.id, ...analysis })),
+      ),
+      this.syncCollection('weeklytasks', weeklyTaskDocs),
+    ]);
+  }
+
   private async initializeState(): Promise<void> {
     const collection = this.getCollection();
-    if (await collection.findOne({ _id: STATE_DOCUMENT_ID })) return;
+    const existing = await collection.findOne({ _id: STATE_DOCUMENT_ID });
+    if (existing) {
+      await this.syncUserCollections(normalizeStoreData(existing.state));
+      return;
+    }
 
     const legacy = await loadLegacyStore(this.legacyFilePath);
     const result = await collection.updateOne(
@@ -517,5 +603,6 @@ export class MongoStore implements SkillPathStore {
     if (legacy.found && result.upsertedCount > 0) {
       console.info('Imported existing SkillPath JSON data into MongoDB.');
     }
+    await this.syncUserCollections(legacy.data);
   }
 }
